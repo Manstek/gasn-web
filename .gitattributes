@@ -1,0 +1,5 @@
+# Единые переводы строк (LF) для всех участников — и на Windows, и на Mac/Linux
+* text=auto eol=lf
+*.png binary
+*.jpg binary
+*.pdf binary

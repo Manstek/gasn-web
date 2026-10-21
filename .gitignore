@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Django
+*.sqlite3
+/media/
+/staticfiles/
+
+# Секреты
+.env
+
+# Дамп старой базы и фото в репозиторий не кладём (лежат на общем диске)
+/legacy_dump/
+*.zip
+
+# IDE
+.idea/
+.vscode/
