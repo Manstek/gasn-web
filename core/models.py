@@ -3,12 +3,41 @@
 Соответствие старым таблицам базы gasn — в SCHEMA.md, раздел 3.
 """
 from django.conf import settings
+from django.contrib.contenttypes.fields import GenericForeignKey
+from django.contrib.contenttypes.models import ContentType
 from django.db import models
 
 
 class LegacySource(models.TextChoices):
     MAIN = "main", "Основная база"
     JS = "js", "Таблицы …ЖС"
+
+
+class LegacyRecord(models.Model):
+    """Соответствие каждой исходной строки результату, в том числе после слияния.
+
+    Несколько строк могут указывать на один объект. Оригинал нужен для сверки
+    и обнаружения изменившегося снимка при повторном запуске импорта.
+    """
+
+    table = models.CharField("исходная таблица", max_length=100)
+    key = models.CharField("исходный ключ (JSON)", max_length=500)
+    content_type = models.ForeignKey(ContentType, on_delete=models.PROTECT)
+    object_id = models.PositiveBigIntegerField()
+    target = GenericForeignKey("content_type", "object_id")
+    source_data = models.JSONField("исходная строка")
+    fingerprint = models.CharField("SHA-256 строки", max_length=64)
+    needs_review = models.BooleanField("нужна проверка", default=False)
+    imported_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "соответствие старой записи"
+        verbose_name_plural = "соответствия старых записей"
+        constraints = [models.UniqueConstraint(fields=["table", "key"], name="uniq_legacy_table_key")]
+        indexes = [models.Index(fields=["content_type", "object_id"], name="legacy_target_idx")]
+
+    def __str__(self):
+        return f"{self.table}: {self.key}"
 
 
 class LegacyMixin(models.Model):

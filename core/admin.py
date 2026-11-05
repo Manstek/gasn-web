@@ -1,9 +1,32 @@
 from django.contrib import admin
+from django.urls import reverse
+from django.utils.html import format_html
 
 from .models import (ConstructionKind, ConstructionObject, Department, District, Expertise, Inspector,
-                     Organization, OrganizationRepresentative, Permit)
+                     LegacyRecord, Organization, OrganizationRepresentative, Permit)
 
 LEGACY_FIELDS = ("legacy_source", "legacy_key", "legacy_extra")
+
+
+@admin.register(LegacyRecord)
+class LegacyRecordAdmin(admin.ModelAdmin):
+    list_display = ("table", "key", "target_link", "needs_review", "imported_at")
+    list_filter = ("table", "needs_review", "content_type")
+    search_fields = ("key",)
+    readonly_fields = ("table", "key", "content_type", "object_id", "target_link", "source_data", "fingerprint",
+                       "needs_review", "imported_at")
+
+    @admin.display(description="запись в новой базе")
+    def target_link(self, obj):
+        content_type = obj.content_type
+        url = reverse(f"admin:{content_type.app_label}_{content_type.model}_change", args=[obj.object_id])
+        return format_html('<a href="{}">{} #{}</a>', url, content_type, obj.object_id)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(District)

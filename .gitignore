@@ -8,6 +8,7 @@ venv/
 *.sqlite3
 /media/
 /staticfiles/
+/import_reports/
 
 # Секреты
 .env
