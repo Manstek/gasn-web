@@ -89,10 +89,11 @@ class Importer:
         self.review_keys = set()
         self.targets = {}
 
-    def event(self, reason, field=None, value=None):
+    def event(self, reason, field=None, value=None, *, needs_review=True):
         table, key = self.context
         self.events.append({"table": table, "key": key, "reason": reason, "field": field, "value": value})
-        self.review_keys.add(self.context)
+        if needs_review:
+            self.review_keys.add(self.context)
 
     def source_rows(self, table, key):
         for number, item in enumerate(self.dump.keyed(table, key), 1):

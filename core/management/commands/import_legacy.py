@@ -1,4 +1,4 @@
-"""Атомарный импорт первой очереди из распакованного снимка SQL Server."""
+"""Атомарный импорт выбранной очереди из распакованного снимка SQL Server."""
 import json
 from pathlib import Path
 from datetime import datetime, timezone
@@ -8,14 +8,16 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, connection, transaction
 
 from core.legacy.importer import Importer
+from core.legacy.inspections import InspectionImporter
 from core.legacy.reader import Dump, LegacyError
 
 
 class Command(BaseCommand):
-    help = "Импорт справочников, инспекторов, организаций и объектов из дампа ГАСН (очередь core)."
+    help = "Импорт дампа ГАСН: core — справочники и объекты; inspections — также акты и нарушения."
 
     def add_arguments(self, parser):
         parser.add_argument("--dump-dir", type=Path, default=settings.LEGACY_DUMP_DIR)
+        parser.add_argument("--stage", choices=("core", "inspections"), default="core")
         parser.add_argument("--dry-run", action="store_true", help="Выполнить импорт и откатить транзакцию.")
         parser.add_argument("--report", type=Path, help="Путь JSON-отчёта (не внутри исходного дампа).")
         parser.add_argument("--inspector-map", type=Path,
@@ -27,7 +29,7 @@ class Command(BaseCommand):
         if report_path is None:
             report_dir = settings.BASE_DIR / "import_reports"
             report_dir.mkdir(exist_ok=True)
-            report_path = report_dir / (datetime.now(timezone.utc).strftime("core-%Y%m%dT%H%M%S-%fZ") + ".json")
+            report_path = report_dir / (options["stage"] + datetime.now(timezone.utc).strftime("-%Y%m%dT%H%M%S-%fZ") + ".json")
         if report_path:
             report_path = report_path.resolve()
             if report_path == dump_dir or dump_dir in report_path.parents:
@@ -46,18 +48,20 @@ class Command(BaseCommand):
                                                     for k, v in mapping.items()):
                 raise CommandError("inspector-map должен содержать строки или null в значениях.")
         importer = None
-        report = {"stage": "core", "started_at": datetime.now(timezone.utc).isoformat(),
+        report = {"stage": options["stage"], "started_at": datetime.now(timezone.utc).isoformat(),
                   "dump_dir": str(dump_dir), "dry_run": options["dry_run"], "status": "failed"}
         try:
             dump = Dump(dump_dir)
-            self.stdout.write("Очередь core: справочники и объекты. Акты и нарушения пока не импортируются.")
+            self.stdout.write("Очередь inspections: справочники, объекты, акты и нарушения." if options["stage"] == "inspections"
+                              else "Очередь core: справочники и объекты. Для актов и нарушений укажите --stage inspections.")
             with transaction.atomic():
                 if connection.vendor == "postgresql":
                     with connection.cursor() as cursor:
                         cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [724192086])
                         if not cursor.fetchone()[0]:
                             raise LegacyError("Другой import_legacy уже выполняется в этой базе.")
-                importer = Importer(dump, inspector_map=mapping,
+                importer_class = InspectionImporter if options["stage"] == "inspections" else Importer
+                importer = importer_class(dump, inspector_map=mapping,
                                     progress=self.progress if options["verbosity"] else None)
                 report.update(importer.run())
                 if options["dry_run"]:
@@ -74,7 +78,7 @@ class Command(BaseCommand):
         self.stdout.write(f"Отчёт: {report_path}")
         for table, counts in report["tables"].items():
             self.stdout.write(f"{table}: " + ", ".join(f"{k}={v}" for k, v in counts.items()))
-        self.stdout.write(f"Предупреждений: {len(report['events'])}. "
+        self.stdout.write(f"Событий в отчёте: {len(report['events'])}. "
                           + ("Проверка завершена, строки БД не сохранены." if options["dry_run"] else "Импорт сохранён."))
 
     def progress(self, message):

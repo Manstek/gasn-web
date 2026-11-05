@@ -40,6 +40,25 @@ class LegacyRecord(models.Model):
         return f"{self.table}: {self.key}"
 
 
+class LegacySkip(models.Model):
+    """Исходные строки, осознанно не перенесённые по правилам миграции."""
+
+    table = models.CharField("исходная таблица", max_length=100)
+    key = models.CharField("исходный ключ (JSON)", max_length=500)
+    source_data = models.JSONField("исходная строка")
+    fingerprint = models.CharField("SHA-256 строки", max_length=64)
+    reason = models.CharField("причина пропуска", max_length=100)
+    imported_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "пропущенная старая запись"
+        verbose_name_plural = "пропущенные старые записи"
+        constraints = [models.UniqueConstraint(fields=["table", "key"], name="uniq_legacy_skip_table_key")]
+
+    def __str__(self):
+        return f"{self.table}: {self.key} ({self.reason})"
+
+
 class LegacyMixin(models.Model):
     """Откуда запись пришла при переносе из старой базы — для сверки и повторного импорта."""
 

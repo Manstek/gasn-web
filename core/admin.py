@@ -3,9 +3,46 @@ from django.urls import reverse
 from django.utils.html import format_html
 
 from .models import (ConstructionKind, ConstructionObject, Department, District, Expertise, Inspector,
-                     LegacyRecord, Organization, OrganizationRepresentative, Permit)
+                     LegacyRecord, LegacySkip, Organization, OrganizationRepresentative, Permit)
 
 LEGACY_FIELDS = ("legacy_source", "legacy_key", "legacy_extra")
+SKIP_REASON_LABELS = {
+    "orphan_inspection_before_2016": "Акт без объекта до 2016 года",
+    "orphan_inspection_without_valid_date": "Акт без объекта и допустимой даты",
+    "missing_inspection_code": "У нарушения нет кода проверки",
+    "parent_inspection_skipped": "Проверка пропущена по правилам переноса",
+    "inspection_not_found": "Проверка не найдена ни в одном источнике",
+}
+
+
+class SkipReasonFilter(admin.SimpleListFilter):
+    title = "причина пропуска"
+    parameter_name = "reason"
+
+    def lookups(self, request, model_admin):
+        return tuple(SKIP_REASON_LABELS.items())
+
+    def queryset(self, request, queryset):
+        return queryset.filter(reason=self.value()) if self.value() else queryset
+
+
+@admin.register(LegacySkip)
+class LegacySkipAdmin(admin.ModelAdmin):
+    list_display = ("table", "key", "reason_label", "imported_at")
+    list_filter = ("table", SkipReasonFilter)
+    search_fields = ("key",)
+    fields = ("table", "key", "reason_label", "source_data", "fingerprint", "imported_at")
+    readonly_fields = fields
+
+    @admin.display(description="причина пропуска")
+    def reason_label(self, obj):
+        return SKIP_REASON_LABELS.get(obj.reason, obj.reason)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(LegacyRecord)

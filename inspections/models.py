@@ -185,7 +185,7 @@ class InspectionParticipant(models.Model):
     role = models.CharField("роль", max_length=20, choices=ParticipantRole.choices)
     organization = models.ForeignKey(Organization, verbose_name="организация", on_delete=models.SET_NULL,
                                      null=True, blank=True, related_name="inspection_participations")
-    full_name = models.CharField("ФИО", max_length=250, blank=True)
+    full_name = models.CharField("ФИО", max_length=500, blank=True)
     position = models.CharField("должность", max_length=250, blank=True)
     act_number = models.CharField("номер акта для этого лица", max_length=50, blank=True)
     order = models.CharField("приказ о проверке для этого лица", max_length=150, blank=True)
