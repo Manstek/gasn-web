@@ -237,3 +237,130 @@ class Violation(LegacyMixin):
 
     def __str__(self):
         return self.text[:100]
+
+class AdminCase(LegacyMixin):
+    class Punishment(models.TextChoices):
+        FINE = "fine", "административный штраф"
+        WARNING = "warning", "предупреждение"
+        OTHER = "other", "другое"
+
+    case_no = models.CharField("номер дела", max_length=100, blank=True)
+    inspection = models.ForeignKey(Inspection, verbose_name="проверка", null=True, blank=True,
+                                   on_delete=models.PROTECT, related_name="admin_cases")
+    inspector = models.ForeignKey(Inspector, verbose_name="инспектор", null=True, blank=True,
+                                  on_delete=models.SET_NULL)
+    person_type = models.CharField("вид лица", max_length=30, blank=True)
+    official = models.TextField("должностное лицо", blank=True)
+    legal_entity = models.TextField("юридическое лицо", blank=True)
+    facts = models.TextField("факты нарушения", blank=True)
+    article_koap = models.CharField("статья КоАП", max_length=100, blank=True)
+    protocol_no = models.CharField("номер протокола", max_length=100, blank=True)
+    protocol_date = models.DateField("дата протокола", null=True, blank=True)
+    resolution_no = models.CharField("номер постановления", max_length=100, blank=True)
+    resolution_date = models.DateField("дата постановления", null=True, blank=True)
+    punishment = models.CharField("наказание", max_length=20, choices=Punishment.choices, blank=True)
+    punishment_raw = models.TextField("исходный вид наказания", blank=True)
+    fine = models.DecimalField("сумма штрафа", max_digits=16, decimal_places=2, null=True, blank=True)
+    paid_amount = models.DecimalField("уплачено", max_digits=16, decimal_places=2, null=True, blank=True)
+    paid_date = models.DateField("дата оплаты", null=True, blank=True)
+    prescription_no = models.CharField("номер предписания", max_length=100, blank=True)
+    prescription_date = models.DateField("дата предписания", null=True, blank=True)
+    prescription_deadline = models.DateField("срок предписания", null=True, blank=True)
+    decision_date = models.DateField("дата решения", null=True, blank=True)
+    extension_decision_date = models.DateField("дата решения о продлении", null=True, blank=True)
+    extended_until = models.DateField("срок после продления", null=True, blank=True)
+    invitation_date = models.DateField("дата приглашения", null=True, blank=True)
+    invitation_time = models.TimeField("время приглашения", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "административное дело"
+        verbose_name_plural = "административные дела"
+
+    def __str__(self):
+        return self.case_no or self.protocol_no or self.resolution_no or f"Дело {self.pk}"
+
+
+class Refusal(LegacyMixin):
+    inspection = models.ForeignKey(Inspection, verbose_name="проверка", null=True, blank=True,
+                                   on_delete=models.PROTECT, related_name="refusals")
+    object = models.ForeignKey(ConstructionObject, verbose_name="объект", null=True, blank=True,
+                               on_delete=models.PROTECT, related_name="refusals")
+    number = models.CharField("номер решения", max_length=100, blank=True)
+    date = models.DateField("дата решения", null=True, blank=True)
+    approved_by = models.TextField("кем утверждено", blank=True)
+    requested_conclusion = models.TextField("заявление о выдаче заключения", blank=True)
+
+    class Meta:
+        verbose_name = "отказ в выдаче заключения"
+        verbose_name_plural = "отказы в выдаче заключений"
+
+    def __str__(self):
+        return self.number or f"Отказ {self.pk}"
+
+
+class Suspension(LegacyMixin):
+    object = models.ForeignKey(ConstructionObject, verbose_name="объект", null=True, blank=True,
+                               on_delete=models.PROTECT, related_name="suspensions")
+    notice_date = models.DateField("дата извещения о приостановке", null=True, blank=True)
+    suspended_date = models.DateField("дата приостановки", null=True, blank=True)
+    resume_notice_date = models.DateField("дата извещения о возобновлении", null=True, blank=True)
+    resumed_date = models.DateField("дата возобновления", null=True, blank=True)
+    conservation_order_date = models.DateField("дата приказа о консервации", null=True, blank=True)
+
+    class Meta:
+        verbose_name = "приостановка строительства"
+        verbose_name_plural = "приостановки строительства"
+
+    def __str__(self):
+        return f"Приостановка {self.suspended_date or self.pk}"
+
+
+class Notice(LegacyMixin):
+    object = models.ForeignKey(ConstructionObject, verbose_name="объект", null=True, blank=True,
+                               on_delete=models.PROTECT, related_name="notices")
+    inspector = models.ForeignKey(Inspector, verbose_name="проверяющий", null=True, blank=True,
+                                  on_delete=models.SET_NULL)
+    number = models.CharField("номер извещения", max_length=100, blank=True)
+    date = models.DateField("дата извещения", null=True, blank=True)
+    reg_number = models.CharField("регистрационный номер", max_length=100, blank=True)
+    reg_date = models.DateField("дата регистрации", null=True, blank=True)
+    note = models.TextField("примечание", blank=True)
+
+    class Meta:
+        verbose_name = "извещение"
+        verbose_name_plural = "журнал извещений"
+
+    def __str__(self):
+        return self.reg_number or self.number or f"Извещение {self.pk}"
+
+
+class PreventiveMeasure(LegacyMixin):
+    object = models.ForeignKey(ConstructionObject, verbose_name="объект", null=True, blank=True,
+                               on_delete=models.PROTECT, related_name="preventive_measures")
+    organization = models.ForeignKey(Organization, verbose_name="организация", null=True, blank=True,
+                                     on_delete=models.SET_NULL)
+    inspector = models.ForeignKey(Inspector, verbose_name="инспектор", null=True, blank=True,
+                                  on_delete=models.SET_NULL)
+    kind = models.CharField("вид мероприятия", max_length=150, blank=True)
+    act_no = models.CharField("номер акта", max_length=100, blank=True)
+    act_date = models.DateField("дата акта", null=True, blank=True)
+    conducted_date = models.DateField("дата проведения", null=True, blank=True)
+    decision = models.TextField("решение", blank=True)
+    form = models.CharField("форма", max_length=150, blank=True)
+    place = models.TextField("место проведения", blank=True)
+    act_place = models.TextField("место составления", blank=True)
+    info = models.TextField("информация", blank=True)
+    consultation = models.TextField("консультация", blank=True)
+    result = models.TextField("результат", blank=True)
+    result_text = models.TextField("описание результата", blank=True)
+    refusal = models.TextField("отказ от мероприятия", blank=True)
+    erknm_no = models.CharField("номер ЕРКНМ", max_length=100, blank=True)
+    erknm_date = models.DateField("дата регистрации в ЕРКНМ", null=True, blank=True)
+    qr_code = models.TextField("данные QR-кода", blank=True)
+
+    class Meta:
+        verbose_name = "профилактическое мероприятие"
+        verbose_name_plural = "профилактические мероприятия"
+
+    def __str__(self):
+        return f"{self.kind or 'Мероприятие'} №{self.act_no or self.pk}"

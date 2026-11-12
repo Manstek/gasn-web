@@ -1,9 +1,55 @@
 from django.contrib import admin
 
-from .models import (Inspection, InspectionInspector, InspectionParticipant, MandatoryRequirement,
-                     NormativeDocument, Violation, ViolationTemplate, ViolationType)
+from .models import (AdminCase, Inspection, InspectionInspector, InspectionParticipant, MandatoryRequirement,
+                     NormativeDocument, Notice, PreventiveMeasure, Refusal, Suspension, Violation,
+                     ViolationTemplate, ViolationType)
 
 LEGACY_FIELDS = ("legacy_source", "legacy_key", "legacy_extra")
+
+
+@admin.register(AdminCase)
+class AdminCaseAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "protocol_date", "resolution_no", "punishment", "fine", "inspector", "inspection")
+    list_filter = ("punishment", "person_type", ("inspection", admin.EmptyFieldListFilter))
+    search_fields = ("case_no", "protocol_no", "resolution_no", "prescription_no", "legal_entity", "legacy_key")
+    autocomplete_fields = ("inspection", "inspector")
+    list_select_related = ("inspection", "inspector")
+
+
+@admin.register(Refusal)
+class RefusalAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "date", "object", "inspection")
+    list_filter = ("date", ("object", admin.EmptyFieldListFilter))
+    search_fields = ("number", "object__name", "legacy_key")
+    autocomplete_fields = ("inspection", "object")
+    list_select_related = ("object", "inspection")
+
+
+@admin.register(Suspension)
+class SuspensionAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "object", "notice_date", "suspended_date", "resumed_date")
+    list_filter = ("suspended_date", ("object", admin.EmptyFieldListFilter))
+    search_fields = ("object__name", "legacy_key")
+    autocomplete_fields = ("object",)
+    list_select_related = ("object",)
+
+
+@admin.register(Notice)
+class NoticeAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "object", "inspector", "reg_date")
+    list_filter = ("reg_date", ("object", admin.EmptyFieldListFilter))
+    search_fields = ("number", "reg_number", "object__name", "legacy_key")
+    autocomplete_fields = ("object", "inspector")
+    list_select_related = ("object", "inspector")
+
+
+@admin.register(PreventiveMeasure)
+class PreventiveMeasureAdmin(admin.ModelAdmin):
+    list_display = ("__str__", "act_date", "object", "organization", "inspector")
+    list_filter = ("kind", "act_date", ("object", admin.EmptyFieldListFilter))
+    search_fields = ("act_no", "erknm_no", "object__name", "organization__short_name", "legacy_key")
+    autocomplete_fields = ("object", "organization", "inspector")
+    list_select_related = ("object", "organization", "inspector")
 
 
 @admin.register(ViolationType)

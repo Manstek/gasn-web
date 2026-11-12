@@ -10,14 +10,18 @@ from django.db import DatabaseError, connection, transaction
 from core.legacy.importer import Importer
 from core.legacy.inspections import InspectionImporter
 from core.legacy.reader import Dump, LegacyError
+from core.legacy.registries import RegistryImporter
+
+
+STAGES = {"core": Importer, "inspections": InspectionImporter, "registries": RegistryImporter}
 
 
 class Command(BaseCommand):
-    help = "Импорт дампа ГАСН: core — справочники и объекты; inspections — также акты и нарушения."
+    help = "Импорт дампа ГАСН: core — справочники и объекты, inspections — акты и нарушения, registries — также дела и журналы."
 
     def add_arguments(self, parser):
         parser.add_argument("--dump-dir", type=Path, default=settings.LEGACY_DUMP_DIR)
-        parser.add_argument("--stage", choices=("core", "inspections"), default="core")
+        parser.add_argument("--stage", choices=tuple(STAGES), default="core")
         parser.add_argument("--dry-run", action="store_true", help="Выполнить импорт и откатить транзакцию.")
         parser.add_argument("--report", type=Path, help="Путь JSON-отчёта (не внутри исходного дампа).")
         parser.add_argument("--inspector-map", type=Path,
@@ -52,15 +56,14 @@ class Command(BaseCommand):
                   "dump_dir": str(dump_dir), "dry_run": options["dry_run"], "status": "failed"}
         try:
             dump = Dump(dump_dir)
-            self.stdout.write("Очередь inspections: справочники, объекты, акты и нарушения." if options["stage"] == "inspections"
-                              else "Очередь core: справочники и объекты. Для актов и нарушений укажите --stage inspections.")
+            self.stdout.write(f"Очередь импорта: {options['stage']}")
             with transaction.atomic():
                 if connection.vendor == "postgresql":
                     with connection.cursor() as cursor:
                         cursor.execute("SELECT pg_try_advisory_xact_lock(%s)", [724192086])
                         if not cursor.fetchone()[0]:
                             raise LegacyError("Другой import_legacy уже выполняется в этой базе.")
-                importer_class = InspectionImporter if options["stage"] == "inspections" else Importer
+                importer_class = STAGES[options["stage"]]
                 importer = importer_class(dump, inspector_map=mapping,
                                     progress=self.progress if options["verbosity"] else None)
                 report.update(importer.run())
