@@ -47,9 +47,10 @@ class Dump:
         if not self.tables:
             raise LegacyError(f"Не найдены data/T*.cols в {self.root}")
 
-    def rows(self, table):
-        if table in self.cache:
-            return self.cache[table]
+    def rows(self, table, *, nul_columns=()):
+        cache_key = (table, nul_columns) if nul_columns else table
+        if cache_key in self.cache:
+            return self.cache[cache_key]
         if table not in self.tables:
             raise LegacyError(f"В дампе нет таблицы {table}")
         descriptor, columns = self.tables[table]
@@ -82,16 +83,17 @@ class Dump:
                 if len(values) != len(columns):
                     raise LegacyError(f"{part.name}, строка {number}: ожидалось {len(columns)} полей, "
                                       f"получено {len(values)}")
-                if any("\0" in v and v != "\0" for v in values):
+                if any("\0" in v and v != "\0" and column not in nul_columns
+                       for column, v in zip(columns, values)):
                     raise LegacyError(f"{part.name}, строка {number}: NUL внутри значения")
                 rows.append(dict(zip(columns, [None if v == "" else "" if v == "\0" else v
                                                 for v in values])))
-        self.cache[table] = rows
+        self.cache[cache_key] = rows
         return rows
 
-    def keyed(self, table, key):
+    def keyed(self, table, key, *, nul_columns=()):
         seen = set()
-        for row in self.rows(table):
+        for row in self.rows(table, nul_columns=nul_columns):
             value = key(row)
             if len(value) > 500:
                 raise LegacyError(f"{table}: слишком длинный исходный ключ")

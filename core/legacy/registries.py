@@ -26,31 +26,10 @@ class RegistryImporter(InspectionImporter):
     MODELS = (AdminCase, Refusal, Suspension, Notice, PreventiveMeasure)
 
     def run(self):
-        rows = {}
-        for table, columns in self.TABLE_KEYS.items():
-            self.dump.rows(table)
-            missing = set(columns) - set(self.dump.tables[table][1])
-            if missing:
-                raise LegacyError(f"{table}: отсутствуют столбцы ключа: {', '.join(sorted(missing))}")
-
-            def key(row):
-                parts = [text(row[column]) for column in columns]
-                # В старом составном ключе дела бывает пустой исполнитель.
-                required = parts[:1] if table.startswith("Основная") else parts
-                if not all(required):
-                    raise LegacyError(f"{table}: пустой обязательный компонент ключа")
-                return json_key(*parts)
-
-            rows[table] = dict(self.dump.keyed(table, key))
-
+        rows = {table: self.read_register(table, columns, optional_tail=table.startswith("Основная"))
+                for table, columns in self.TABLE_KEYS.items()}
         report = super().run()
-        records = list(LegacyRecord.objects.filter(table__in=self.TABLE_KEYS))
-        self.records.update({(record.table, record.key): record for record in records})
-        for model in self.MODELS:
-            ct = ContentType.objects.get_for_model(model)
-            self.content_types[model] = ct
-            self.targets[model] = model.objects.in_bulk(
-                {record.object_id for record in records if record.content_type_id == ct.pk})
+        self.load_register_targets(rows, self.MODELS)
 
         self.progress("Административные дела, отказы и журналы")
         self.import_register(rows, "Основная", AdminCase, self.admin_case, paired=True)
@@ -66,6 +45,33 @@ class RegistryImporter(InspectionImporter):
                                        for model in (*self.MODELS, LegacyRecord)})
         report["event_summary"] = dict(Counter(event["reason"] for event in self.events))
         return report
+
+    def read_register(self, table, columns, *, optional_tail=False, nul_columns=()):
+        self.dump.rows(table, nul_columns=nul_columns)
+        missing = set(columns) - set(self.dump.tables[table][1])
+        if missing:
+            raise LegacyError(f"{table}: отсутствуют столбцы ключа: {', '.join(sorted(missing))}")
+
+        def key(row):
+            parts = [text(row[column]) for column in columns]
+            required = parts[:-1] if optional_tail else parts
+            if not all(required):
+                raise LegacyError(f"{table}: пустой обязательный компонент ключа")
+            return json_key(*parts)
+
+        return dict(self.dump.keyed(table, key, nul_columns=nul_columns))
+
+    def load_register_targets(self, tables, models):
+        records = list(LegacyRecord.objects.filter(table__in=tables))
+        self.records.update({(record.table, record.key): record for record in records})
+        for model in models:
+            ct = ContentType.objects.get_for_model(model)
+            self.content_types[model] = ct
+            self.targets[model] = model.objects.in_bulk(
+                {record.object_id for record in records if record.content_type_id == ct.pk})
+
+    def merge_register_values(self, table, main, archive):
+        return filled(main, archive)
 
     def import_register(self, rows, table, model, convert, *, paired=False):
         archive = table + "ЖС"
@@ -83,7 +89,7 @@ class RegistryImporter(InspectionImporter):
             if merge:
                 merged_keys.add(key)
             if target is None:
-                effective = filled(row, extra) if merge else row
+                effective = self.merge_register_values(table, row, extra) if merge else row
                 origins = {column: "js" for column, value in effective.items()
                            if merge and text(value) and not text(row.get(column))}
                 values = convert(effective, "main", origins)
@@ -101,14 +107,7 @@ class RegistryImporter(InspectionImporter):
                     raise LegacyError(f"{archive} {key}: слияние уже перенесённых записей требует сверки")
                 continue
             if key in merged_keys:
-                if table == "Основная":
-                    main = main_rows[key]
-                    act_main, _ = self.resolve_inspection("main", main.get("КодПров"))
-                    act_archive, _ = self.resolve_inspection("js", row.get("КодПров"))
-                    raw_conflict = text(main.get("КодПров")) and text(row.get("КодПров")) and (
-                        text(main["КодПров"]) != text(row["КодПров"]) or act_main != act_archive)
-                    if raw_conflict:
-                        self.event("case_inspection_conflict", "КодПров", row.get("КодПров"))
+                self.report_register_merge(table, main_rows[key], row)
                 self.link(archive, key, row, main_targets[key], merged=True)
                 continue
             if key in main_rows:
@@ -116,6 +115,15 @@ class RegistryImporter(InspectionImporter):
             values = convert(row, "js", {})
             target = self.save(model(), {**values, **self.legacy("js", key, row)})
             self.link(archive, key, row, target)
+
+    def report_register_merge(self, table, main, archive):
+        if table != "Основная":
+            return
+        act_main, _ = self.resolve_inspection("main", main.get("КодПров"))
+        act_archive, _ = self.resolve_inspection("js", archive.get("КодПров"))
+        if text(main.get("КодПров")) and text(archive.get("КодПров")) and (
+                text(main["КодПров"]) != text(archive["КодПров"]) or act_main != act_archive):
+            self.event("case_inspection_conflict", "КодПров", archive.get("КодПров"))
 
     def same_entry(self, table, main, archive):
         if table == "Основная":

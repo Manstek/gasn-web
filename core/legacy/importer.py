@@ -184,14 +184,17 @@ class Importer:
     def link(self, table, key, row, obj, merged=False, needs_review=False):
         record = LegacyRecord.objects.create(
             table=table, key=key, content_type=self.content_types[type(obj)], object_id=obj.pk,
-            fingerprint=fingerprint(row), source_data=row,
+            fingerprint=fingerprint(row), source_data=self.stored_source(row),
             needs_review=needs_review or (table, key) in self.review_keys)
         self.records[table, key] = record
         self.counts[table]["merged" if merged else "created"] += 1
         return obj
 
+    def stored_source(self, row):
+        return row
+
     def legacy(self, source, key, row):
-        return {"legacy_source": source, "legacy_key": key, "legacy_extra": row}
+        return {"legacy_source": source, "legacy_key": key, "legacy_extra": self.stored_source(row)}
 
     def fill_object(self, obj, values):
         # При новом объединении сохраняем существующие пользовательские правки.

@@ -7,17 +7,21 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, connection, transaction
 
+from core.legacy.correspondence import CorrespondenceImporter
 from core.legacy.importer import Importer
 from core.legacy.inspections import InspectionImporter
 from core.legacy.reader import Dump, LegacyError
 from core.legacy.registries import RegistryImporter
 
 
-STAGES = {"core": Importer, "inspections": InspectionImporter, "registries": RegistryImporter}
+STAGES = {
+    "core": Importer, "inspections": InspectionImporter, "registries": RegistryImporter,
+    "correspondence": CorrespondenceImporter,
+}
 
 
 class Command(BaseCommand):
-    help = "Импорт дампа ГАСН: core — справочники и объекты, inspections — акты и нарушения, registries — также дела и журналы."
+    help = "Импорт дампа ГАСН по этапам: объекты, проверки, журналы, переписка и шаблоны."
 
     def add_arguments(self, parser):
         parser.add_argument("--dump-dir", type=Path, default=settings.LEGACY_DUMP_DIR)
