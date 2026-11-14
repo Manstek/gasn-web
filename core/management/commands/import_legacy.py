@@ -10,6 +10,7 @@ from django.db import DatabaseError, connection, transaction
 from core.legacy.correspondence import CorrespondenceImporter
 from core.legacy.importer import Importer
 from core.legacy.inspections import InspectionImporter
+from core.legacy.photos import PhotoImporter
 from core.legacy.reader import Dump, LegacyError
 from core.legacy.registries import RegistryImporter
 
@@ -17,11 +18,12 @@ from core.legacy.registries import RegistryImporter
 STAGES = {
     "core": Importer, "inspections": InspectionImporter, "registries": RegistryImporter,
     "correspondence": CorrespondenceImporter,
+    "photos": PhotoImporter,
 }
 
 
 class Command(BaseCommand):
-    help = "Импорт дампа ГАСН по этапам: объекты, проверки, журналы, переписка и шаблоны."
+    help = "Импорт дампа ГАСН по этапам: объекты, проверки, журналы, переписка и фотографии."
 
     def add_arguments(self, parser):
         parser.add_argument("--dump-dir", type=Path, default=settings.LEGACY_DUMP_DIR)
@@ -68,8 +70,9 @@ class Command(BaseCommand):
                         if not cursor.fetchone()[0]:
                             raise LegacyError("Другой import_legacy уже выполняется в этой базе.")
                 importer_class = STAGES[options["stage"]]
+                stage_options = {"dry_run": options["dry_run"]} if importer_class is PhotoImporter else {}
                 importer = importer_class(dump, inspector_map=mapping,
-                                    progress=self.progress if options["verbosity"] else None)
+                                    progress=self.progress if options["verbosity"] else None, **stage_options)
                 report.update(importer.run())
                 if options["dry_run"]:
                     transaction.set_rollback(True)

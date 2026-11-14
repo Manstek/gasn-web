@@ -1,4 +1,5 @@
 from django.contrib import admin
+from photos.admin import InspectionPhotoInline, ViolationPhotoInline
 
 from .models import (AdminCase, Inspection, InspectionInspector, InspectionParticipant, MandatoryRequirement,
                      NormativeDocument, Notice, PreventiveMeasure, Refusal, Suspension, Violation,
@@ -119,7 +120,7 @@ class InspectionAdmin(admin.ModelAdmin):
     search_fields = ("object__name", "result", "erknm_code", "legacy_key", "inspectors__full_name")
     date_hierarchy = "date_start"
     autocomplete_fields = ("object", "district")
-    inlines = [InspectionInspectorInline, InspectionParticipantInline, ViolationInline]
+    inlines = [InspectionInspectorInline, InspectionParticipantInline, ViolationInline, InspectionPhotoInline]
     fieldsets = (
         (None, {"fields": ("object", "district", ("number", "kind", "form", "kind_raw"), "knm_type",
                            "unscheduled_basis", ("date_start", "date_end", "act_date"), "program_date",
@@ -141,6 +142,7 @@ class InspectionAdmin(admin.ModelAdmin):
 
 @admin.register(Violation)
 class ViolationAdmin(admin.ModelAdmin):
+    inlines = [ViolationPhotoInline]
     list_display = ("short_text", "inspection", "violation_type", "violator", "deadline", "fixed_date")
     list_filter = ("violation_type", "violator")
     search_fields = ("text", "wording", "normative_doc_text", "legacy_key")

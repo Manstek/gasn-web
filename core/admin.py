@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django.urls import reverse
 from django.utils.html import format_html
+from photos.admin import ObjectPhotoInline
 
 from .models import (ConstructionKind, ConstructionObject, Department, District, Expertise, Inspector,
                      LegacyRecord, LegacySkip, Organization, OrganizationRepresentative, Permit)
@@ -12,6 +13,7 @@ SKIP_REASON_LABELS = {
     "missing_inspection_code": "У нарушения нет кода проверки",
     "parent_inspection_skipped": "Проверка пропущена по правилам переноса",
     "inspection_not_found": "Проверка не найдена ни в одном источнике",
+    "photo_without_file": "В строке архива отсутствует файл фотографии",
 }
 
 
@@ -147,7 +149,7 @@ class ConstructionObjectAdmin(admin.ModelAdmin):
     search_fields = ("name", "address", "case_number", "cadastral_number", "legacy_key")
     autocomplete_fields = ("developer", "customer", "contractor", "contractor2", "contractor3", "designer",
                            "inspector", "district", "kind")
-    inlines = [PermitInline, ExpertiseInline]
+    inlines = [PermitInline, ExpertiseInline, ObjectPhotoInline]
     fieldsets = (
         (None, {"fields": ("name", "district", "address", "residential_area", "okrug", "cadastral_number",
                            ("kind", "work_type", "work_type_raw"), "department", "inspector", "is_archived")}),

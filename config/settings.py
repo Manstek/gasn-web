@@ -33,6 +33,7 @@ INSTALLED_APPS = [
     "core",
     "inspections",
     "correspondence",
+    "photos",
 ]
 
 MIDDLEWARE = [
@@ -91,6 +92,7 @@ STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
+PHOTO_ROOT = Path(os.environ.get("GASN_PHOTO_ROOT", BASE_DIR / "photo_store"))
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
