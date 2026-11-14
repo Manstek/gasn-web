@@ -1,4 +1,5 @@
 from django.contrib import admin
+from inspections.journal_admin import JournalAdminMixin
 
 from .models import IncomingLetter, LetterTemplate, OutgoingLetter, TextTemplate
 
@@ -17,7 +18,8 @@ class IncomingLetterAdmin(admin.ModelAdmin):
 
 
 @admin.register(OutgoingLetter)
-class OutgoingLetterAdmin(admin.ModelAdmin):
+class OutgoingLetterAdmin(JournalAdminMixin, admin.ModelAdmin):
+    journal_key = "outgoing"
     list_display = ("number", "date", "subject", "addressee", "executor", "reply_to")
     list_filter = ("date", "department", ("reply_to", admin.EmptyFieldListFilter))
     search_fields = ("number", "subject", "addressee", "reply_reference", "legacy_key")

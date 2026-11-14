@@ -1,0 +1,151 @@
+"""Печатные журналы из рабочего меню Access."""
+from datetime import date
+from io import BytesIO
+from xml.sax.saxutils import escape
+
+from django.utils import timezone
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.platypus import LongTable, PageBreak, Paragraph, SimpleDocTemplate, Spacer
+
+from .act_pdf import PARTIES, PARTY_SEQUENCES, format_date, legacy, legacy_date, lines, register_fonts
+
+
+def outgoing_rows(queryset, start, end):
+    records = queryset.filter(date__range=(start, end)).select_related("executor").order_by("date", "pk")
+    for letter in records.iterator(chunk_size=250):
+        yield (letter.number, format_date(letter.date), letter.text or letter.subject,
+               letter.addressee, letter.addressee_position, letter.reply_note or letter.reply_reference,
+               legacy(letter, "Исполнит") or (letter.executor.short_name if letter.executor else ""))
+
+
+def resolution_rows(queryset, start, end):
+    records = queryset.filter(
+        resolution_date__range=(max(start, date(2005, 1, 1)), end),
+    ).exclude(resolution_no="").select_related("inspector", "inspection").order_by("resolution_no", "resolution_date", "pk")
+    for case in records.iterator(chunk_size=250):
+        # Основная2 сравнивала дату проверки самого дела, включая дела без связанного акта.
+        raw_date = legacy(case, "ДатаПроверки")
+        try:
+            checked = date.fromisoformat(raw_date[:10]) if raw_date else None
+        except ValueError:
+            continue
+        if not raw_date and not case.legacy_source and case.inspection and case.inspection.date_start:
+            checked = timezone.localtime(case.inspection.date_start).date()
+        if not checked or checked < date(2020, 12, 1):
+            continue
+        yield (case.resolution_no, format_date(case.resolution_date), legacy(case, "ВходПисьмо"),
+               case.legal_entity or legacy(case, "ДолжЛицо"),
+               legacy(case, "Исполнит") or (case.inspector.short_name if case.inspector else ""))
+
+
+def inspection_rows(queryset, start, end):
+    records = (queryset.filter(date_start__date__range=(start, end)).exclude(result="")
+        .select_related("object", *("object__" + party.organization_field for party in PARTIES))
+        .prefetch_related("participants__organization", "inspector_links__inspector", "admin_cases")
+        .order_by("date_start", "pk"))
+    index = 0
+    for act in records.iterator(chunk_size=250):
+        if "совместно" in act.unscheduled_basis.casefold():
+            continue
+        index += 1
+        obj = act.object
+        officials = lines(*(row.inspector.name_with_initials or row.inspector.full_name
+                           for row in act.inspector_links.all()))
+        participants = {row.seq: row for row in act.participants.all()}
+        organizations, numbers, orders = [], [], []
+        for party in PARTIES:
+            member = participants.get(PARTY_SEQUENCES.get(party.key))
+            number = ((member.act_number if member else "") or legacy(act, party.act_number)
+                      if party.key != "developer" else act.number)
+            order = ((member.order if member else "") or legacy(act, party.decision)
+                     if party.key != "developer" else act.order)
+            if number is not None and number != "":
+                organization = (member.organization if member else None) or (
+                    getattr(obj, party.organization_field) if obj else None)
+                if organization:
+                    organizations.append(organization.short_name)
+                numbers.append(lines(str(number), format_date(act.date_end)))
+            if order:
+                orders.append(order)
+        prescriptions, completion = [], []
+        for case in act.admin_cases.all():
+            if case.prescription_date or case.prescription_deadline or case.extended_until:
+                prescriptions.append(lines(
+                    case.legal_entity if case.prescription_date else "",
+                    format_date(case.prescription_date), format_date(case.prescription_deadline),
+                    f"Продлено до {format_date(case.extended_until)}" if case.extended_until else "",
+                ))
+            if actual := legacy_date(case, "СрокИсполнен"):
+                completion.append(actual)
+        yield (str(index), lines(obj.case_number if obj else "", officials), obj.name if obj else "",
+               obj.address if obj else "", lines(*organizations), lines(*orders),
+               lines(format_date(act.date_start), format_date(act.date_end)), lines(*numbers),
+               lines(*prescriptions), lines(*completion), act.result)
+
+
+JOURNALS = {
+    "outgoing": ("Журнал исходящих писем",
+                 ("Исходящий №", "Дата", "Содержание", "Адресат", "Должность адресата", "Ответ на письмо", "Исполнитель"),
+                 (10, 10, 35, 13, 13, 10, 9), outgoing_rows),
+    "resolutions": ("Журнал постановлений",
+                    ("№ постановления", "Дата", "№ входящего дела", "Юридическое или физическое лицо", "Исполнитель"),
+                    (17, 14, 19, 34, 16), resolution_rows),
+    "inspections": ("Журнал проверок",
+                    ("№", "Дело и ответственное лицо", "Объект", "Адрес", "Застройщик, заказчик, подрядчик",
+                     "Приказ", "Период проверки", "Номер и дата акта", "Предписание и срок", "Фактическое устранение",
+                     "Примечание"),
+                    (4, 10, 13, 11, 10, 8, 9, 8, 9, 10, 8), inspection_rows),
+}
+
+
+class JournalTable(LongTable):
+    def split(self, availWidth, availHeight):
+        parts = super().split(availWidth, availHeight)
+        if len(parts) == 2:
+            # Продолжение таблицы повторяет заголовок и должно начаться с новой страницы.
+            return [parts[0], PageBreak(), parts[1]]
+        return parts
+
+
+def render_journal(key, start, end, rows):
+    register_fonts()
+    title, labels, widths, _ = JOURNALS[key]
+    output = BytesIO()
+    doc = SimpleDocTemplate(output, pagesize=landscape(A4), leftMargin=26, rightMargin=26,
+                            topMargin=26, bottomMargin=32, title=title, author="ГАСН")
+    normal = ParagraphStyle("JournalBody", fontName="ActRegular", fontSize=9, leading=11)
+    heading = ParagraphStyle("JournalHeading", parent=normal, fontName="ActBold")
+    name = ParagraphStyle("JournalTitle", parent=heading, fontSize=17, leading=20)
+
+    def paragraph(value, style=normal):
+        text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+        return Paragraph(escape(text).replace("\n", "<br/>"), style)
+
+    story = [
+        paragraph(title, name), Spacer(1, 5),
+        paragraph(f"Черновик для сверки · {format_date(start)} – {format_date(end)}"), Spacer(1, 10),
+    ]
+    records = [[paragraph(label, heading) for label in labels]]
+    records.extend([paragraph(value) for value in row] for row in rows)
+    if len(records) > 1:
+        story.append(JournalTable(records, colWidths=[(doc.width - 12) * weight / sum(widths) for weight in widths],
+                               repeatRows=1, splitInRow=60, style=[
+                                   ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                                   ("LEFTPADDING", (0, 0), (-1, 0), 4),
+                                   ("RIGHTPADDING", (0, 0), (-1, 0), 4),
+                                   ("GRID", (0, 0), (-1, -1), .4, colors.HexColor("#666666")),
+                                   ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eeeeee")),
+                               ]))
+    else:
+        story.append(paragraph("За выбранный период записей нет."))
+
+    def footer(canvas, document):
+        canvas.saveState()
+        canvas.setFont("ActRegular", 9)
+        canvas.drawRightString(document.pagesize[0] - 26, 16, f"Страница {document.page}")
+        canvas.restoreState()
+
+    doc.build(story, onFirstPage=footer, onLaterPages=footer)
+    return output.getvalue()

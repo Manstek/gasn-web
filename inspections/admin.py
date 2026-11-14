@@ -7,6 +7,7 @@ from photos.admin import InspectionPhotoInline, ViolationPhotoInline
 
 from .act_pdf import (INSPECTION_PRINT_FORMS, party_options, protocol_available, render_act,
                       render_preventive_visit, render_protocol)
+from .journal_admin import JournalAdminMixin
 
 from .models import (AdminCase, Inspection, InspectionInspector, InspectionParticipant, MandatoryRequirement,
                      NormativeDocument, Notice, PreventiveMeasure, Refusal, Suspension, Violation,
@@ -22,7 +23,8 @@ def pdf_response(data, filename):
 
 
 @admin.register(AdminCase)
-class AdminCaseAdmin(admin.ModelAdmin):
+class AdminCaseAdmin(JournalAdminMixin, admin.ModelAdmin):
+    journal_key = "resolutions"
     list_display = ("__str__", "protocol_date", "resolution_no", "punishment", "fine", "inspector", "inspection")
     list_filter = ("punishment", "person_type", ("inspection", admin.EmptyFieldListFilter))
     search_fields = ("case_no", "protocol_no", "resolution_no", "prescription_no", "legal_entity", "legacy_key")
@@ -149,7 +151,8 @@ class PreviousProgramFilter(admin.SimpleListFilter):
 
 
 @admin.register(Inspection)
-class InspectionAdmin(admin.ModelAdmin):
+class InspectionAdmin(JournalAdminMixin, admin.ModelAdmin):
+    journal_key = "inspections"
     list_display = ("__str__", "object", "district", "kind", "result", "inspector_names", "is_archived")
     list_filter = ("is_archived", "kind", "form", "district", PreviousProgramFilter)
     search_fields = ("object__name", "result", "erknm_code", "legacy_key", "inspectors__full_name")
@@ -171,6 +174,11 @@ class InspectionAdmin(admin.ModelAdmin):
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related("object", "district").prefetch_related("inspectors")
+
+    def can_print_journal(self, request):
+        return super().can_print_journal(request) and (
+            request.user.has_perm("inspections.view_admincase") or request.user.has_perm("inspections.change_admincase")
+        )
 
     def get_fieldsets(self, request, obj=None):
         fieldsets = super().get_fieldsets(request, obj)
