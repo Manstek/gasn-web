@@ -1,5 +1,11 @@
 from django.contrib import admin
+from django.core.exceptions import PermissionDenied
+from django.http import Http404, HttpResponse
+from django.urls import path, reverse
+from django.utils.html import format_html_join
 from photos.admin import InspectionPhotoInline, ViolationPhotoInline
+
+from .act_pdf import party_options, render_act
 
 from .models import (AdminCase, Inspection, InspectionInspector, InspectionParticipant, MandatoryRequirement,
                      NormativeDocument, Notice, PreventiveMeasure, Refusal, Suspension, Violation,
@@ -120,6 +126,7 @@ class InspectionAdmin(admin.ModelAdmin):
     search_fields = ("object__name", "result", "erknm_code", "legacy_key", "inspectors__full_name")
     date_hierarchy = "date_start"
     autocomplete_fields = ("object", "district")
+    readonly_fields = ("act_pdf_links",)
     inlines = [InspectionInspectorInline, InspectionParticipantInline, ViolationInline, InspectionPhotoInline]
     fieldsets = (
         (None, {"fields": ("object", "district", ("number", "kind", "form", "kind_raw"), "knm_type",
@@ -129,11 +136,54 @@ class InspectionAdmin(admin.ModelAdmin):
                                         "unfulfilled_prescription", "proposals", "result",
                                         "prescription_deadline")}),
         ("Прочее", {"classes": ("collapse",), "fields": ("time_spent", "erknm_code", "qr_code", "notes")}),
+        ("Печатные формы", {"fields": ("act_pdf_links",)}),
         ("Старая база", {"classes": ("collapse",), "fields": ("legacy_code_offset",) + LEGACY_FIELDS}),
     )
 
     def get_queryset(self, request):
         return super().get_queryset(request).select_related("object", "district").prefetch_related("inspectors")
+
+    def get_fieldsets(self, request, obj=None):
+        fieldsets = super().get_fieldsets(request, obj)
+        if not obj or not self.can_print_act(request, obj):
+            return tuple(group for group in fieldsets if group[0] != "Печатные формы")
+        return fieldsets
+
+    def can_print_act(self, request, obj):
+        return self.has_view_or_change_permission(request, obj) and (
+            request.user.has_perm("inspections.view_violation") or request.user.has_perm("inspections.change_violation")
+        )
+
+    @admin.display(description="Акт проверки в PDF")
+    def act_pdf_links(self, obj):
+        options = party_options(obj, obj.violations.all()) if obj and obj.pk else []
+        if not options:
+            return "Укажите форму проверки, чтобы сформировать акт."
+        return format_html_join(
+            " · ", '<a href="{}">{}</a>',
+            ((reverse("admin:inspections_inspection_act_pdf", args=(obj.pk, party.key)), party.label)
+             for party in options),
+        )
+
+    def get_urls(self):
+        return [
+            path("<int:object_id>/act/<slug:party_key>.pdf", self.admin_site.admin_view(self.act_pdf),
+                 name="inspections_inspection_act_pdf"),
+        ] + super().get_urls()
+
+    def act_pdf(self, request, object_id, party_key):
+        obj = self.get_object(request, str(object_id))
+        if obj is None:
+            raise Http404
+        if not self.can_print_act(request, obj):
+            raise PermissionDenied
+        violations = list(obj.violations.select_related("requirement", "normative_doc").order_by("seq_no", "pk"))
+        party = next((party for party in party_options(obj, violations) if party.key == party_key), None)
+        if party is None:
+            raise Http404
+        response = HttpResponse(render_act(obj, party, violations), content_type="application/pdf")
+        response["Content-Disposition"] = f'inline; filename="inspection-{obj.pk}-{party.key}.pdf"'
+        return response
 
     @admin.display(description="проверяющие")
     def inspector_names(self, obj):
