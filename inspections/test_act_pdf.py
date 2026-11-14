@@ -6,8 +6,8 @@ from django.test import TestCase
 from django.urls import reverse
 from reportlab.platypus import Paragraph
 
-from .act_pdf import PARTIES, registry_url, render_act
-from .models import Inspection, InspectionForm, InspectionParticipant, Violation
+from .act_pdf import PARTIES, registry_url, render_act, render_protocol
+from .models import Inspection, InspectionForm, InspectionParticipant, PreventiveMeasure, Violation
 
 
 class ActPdfTests(TestCase):
@@ -39,6 +39,7 @@ class ActPdfTests(TestCase):
             Violation(violator="зак", text="Требование заказчика"),
             Violation(violator="застр", text="Требование застройщика"),
             Violation(violator="", text="Неопределённая организация"),
+            Violation(violator="зак", text="", normative_doc_text="Пустая строка Access"),
         ]
         with patch("inspections.act_pdf.Paragraph", wraps=Paragraph) as paragraph:
             result = render_act(self.act, PARTIES[1], violations)
@@ -48,6 +49,7 @@ class ActPdfTests(TestCase):
         self.assertIn("Требование заказчика", text)
         self.assertNotIn("Требование застройщика", text)
         self.assertNotIn("Неопределённая организация", text)
+        self.assertNotIn("Пустая строка Access", text)
         self.assertIn("требуют сверки: 1", text)
         self.assertIn("public-knm/87654321", text)
         self.assertIn("Данные &lt;объекта&gt; &amp; сведения", text)
@@ -56,3 +58,42 @@ class ActPdfTests(TestCase):
         self.act.erknm_code = ""
         self.act.qr_code = "https://example.test/card"
         self.assertEqual(registry_url(self.act, PARTIES[0]), "")
+
+    def test_representatives_match_the_access_party(self):
+        for seq, name in ((1, "Представитель заказчика"), (5, "Представитель застройщика")):
+            InspectionParticipant.objects.create(inspection=self.act, seq=seq, role="present", full_name=name)
+        with patch("inspections.act_pdf.Paragraph", wraps=Paragraph) as paragraph:
+            render_act(self.act, PARTIES[1], [])
+        body = " ".join(call.args[0] for call in paragraph.call_args_list)
+        self.assertIn("Представитель заказчика", body)
+        self.assertNotIn("Представитель застройщика", body)
+
+    def test_protocol_uses_second_inspection_dates_and_results(self):
+        self.act.legacy_extra = {
+            "НомПротОсмотр": "П-1", "НомПротОсмотр2": "П-2",
+            "ДатНачОсмотр": "2025-01-01 09:00:00", "ДатОкончОсмотр": "2025-01-01 11:00:00",
+            "ДатНачОсмотр2": "2025-01-02 09:00:00", "ДатаОкончОсмотр2": "2025-01-02 11:00:00",
+        }
+        with patch("inspections.act_pdf.Paragraph", wraps=Paragraph) as paragraph:
+            render_protocol(self.act)
+        body = " ".join(call.args[0] for call in paragraph.call_args_list)
+        self.assertIn("ПРОТОКОЛ ОСМОТРА № П-2", body)
+        self.assertIn("02.01.2025 11:00", body)
+        self.assertNotIn("01.01.2025 11:00", body)
+
+    def test_print_forms_open_from_admin_when_required_data_is_available(self):
+        self.client.force_login(get_user_model().objects.create_superuser("admin"))
+        mandatory = reverse("admin:inspections_inspection_variant_pdf", args=(self.act.pk, "mandatory", "customer"))
+        protocol = reverse("admin:inspections_inspection_protocol_pdf", args=(self.act.pk,))
+        self.assertEqual(self.client.get(mandatory).status_code, 404)
+        self.assertEqual(self.client.get(protocol).status_code, 404)
+        self.act.legacy_extra = {"ОснованиеОбПрофВиз": "Решение № 1", "НомПротОсмотр": "П-2"}
+        self.act.save(update_fields=["legacy_extra"])
+        measure = PreventiveMeasure.objects.create(act_no="ПВ-1", qr_code="12345678")
+        for url in (
+            mandatory, protocol,
+            reverse("admin:inspections_inspection_variant_pdf", args=(self.act.pk, "legacy", "customer")),
+            reverse("admin:inspections_preventivemeasure_pdf", args=(measure.pk,)),
+        ):
+            with self.subTest(url=url):
+                self.assertTrue(self.client.get(url).content.startswith(b"%PDF-"))

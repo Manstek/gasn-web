@@ -2,16 +2,23 @@ from django.contrib import admin
 from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpResponse
 from django.urls import path, reverse
-from django.utils.html import format_html_join
+from django.utils.html import format_html, format_html_join
 from photos.admin import InspectionPhotoInline, ViolationPhotoInline
 
-from .act_pdf import party_options, render_act
+from .act_pdf import (INSPECTION_PRINT_FORMS, party_options, protocol_available, render_act,
+                      render_preventive_visit, render_protocol)
 
 from .models import (AdminCase, Inspection, InspectionInspector, InspectionParticipant, MandatoryRequirement,
                      NormativeDocument, Notice, PreventiveMeasure, Refusal, Suspension, Violation,
                      ViolationTemplate, ViolationType)
 
 LEGACY_FIELDS = ("legacy_source", "legacy_key", "legacy_extra")
+
+
+def pdf_response(data, filename):
+    response = HttpResponse(data, content_type="application/pdf")
+    response["Content-Disposition"] = f'inline; filename="{filename}"'
+    return response
 
 
 @admin.register(AdminCase)
@@ -57,6 +64,28 @@ class PreventiveMeasureAdmin(admin.ModelAdmin):
     search_fields = ("act_no", "erknm_no", "object__name", "organization__short_name", "legacy_key")
     autocomplete_fields = ("object", "organization", "inspector")
     list_select_related = ("object", "organization", "inspector")
+    readonly_fields = ("visit_pdf_link",)
+
+    @admin.display(description="Акт профилактического визита")
+    def visit_pdf_link(self, obj):
+        if obj and obj.pk:
+            return format_html('<a href="{}">Открыть PDF</a>',
+                               reverse("admin:inspections_preventivemeasure_pdf", args=(obj.pk,)))
+        return "Сохраните мероприятие"
+
+    def get_urls(self):
+        return [
+            path("<int:object_id>/visit.pdf", self.admin_site.admin_view(self.visit_pdf),
+                 name="inspections_preventivemeasure_pdf"),
+        ] + super().get_urls()
+
+    def visit_pdf(self, request, object_id):
+        obj = self.get_object(request, str(object_id))
+        if obj is None:
+            raise Http404
+        if not self.has_view_or_change_permission(request, obj):
+            raise PermissionDenied
+        return pdf_response(render_preventive_visit(obj), f"preventive-visit-{obj.pk}.pdf")
 
 
 @admin.register(ViolationType)
@@ -126,7 +155,7 @@ class InspectionAdmin(admin.ModelAdmin):
     search_fields = ("object__name", "result", "erknm_code", "legacy_key", "inspectors__full_name")
     date_hierarchy = "date_start"
     autocomplete_fields = ("object", "district")
-    readonly_fields = ("act_pdf_links",)
+    readonly_fields = ("act_pdf_links", "protocol_pdf_link")
     inlines = [InspectionInspectorInline, InspectionParticipantInline, ViolationInline, InspectionPhotoInline]
     fieldsets = (
         (None, {"fields": ("object", "district", ("number", "kind", "form", "kind_raw"), "knm_type",
@@ -136,7 +165,7 @@ class InspectionAdmin(admin.ModelAdmin):
                                         "unfulfilled_prescription", "proposals", "result",
                                         "prescription_deadline")}),
         ("Прочее", {"classes": ("collapse",), "fields": ("time_spent", "erknm_code", "qr_code", "notes")}),
-        ("Печатные формы", {"fields": ("act_pdf_links",)}),
+        ("Печатные формы", {"fields": ("act_pdf_links", "protocol_pdf_link")}),
         ("Старая база", {"classes": ("collapse",), "fields": ("legacy_code_offset",) + LEGACY_FIELDS}),
     )
 
@@ -145,8 +174,11 @@ class InspectionAdmin(admin.ModelAdmin):
 
     def get_fieldsets(self, request, obj=None):
         fieldsets = super().get_fieldsets(request, obj)
-        if not obj or not self.can_print_act(request, obj):
+        if not obj or not self.has_view_or_change_permission(request, obj):
             return tuple(group for group in fieldsets if group[0] != "Печатные формы")
+        if not self.can_print_act(request, obj):
+            return tuple((name, {"fields": ("protocol_pdf_link",)}) if name == "Печатные формы" else (name, data)
+                         for name, data in fieldsets)
         return fieldsets
 
     def can_print_act(self, request, obj):
@@ -156,34 +188,60 @@ class InspectionAdmin(admin.ModelAdmin):
 
     @admin.display(description="Акт проверки в PDF")
     def act_pdf_links(self, obj):
-        options = party_options(obj, obj.violations.all()) if obj and obj.pk else []
-        if not options:
-            return "Укажите форму проверки, чтобы сформировать акт."
+        if not obj or not obj.pk:
+            return "Сохраните проверку"
+        violations = list(obj.violations.all())
+        forms = [
+            (label, format_html_join(
+                " · ", '<a href="{}">{}</a>',
+                ((reverse("admin:inspections_inspection_act_pdf", args=(obj.pk, party.key))
+                  if variant == "act" else reverse("admin:inspections_inspection_variant_pdf",
+                                                    args=(obj.pk, variant, party.key)), party.label)
+                 for party in party_options(obj, violations, variant)),
+            ))
+            for variant, label in INSPECTION_PRINT_FORMS.items()
+        ]
         return format_html_join(
-            " · ", '<a href="{}">{}</a>',
-            ((reverse("admin:inspections_inspection_act_pdf", args=(obj.pk, party.key)), party.label)
-             for party in options),
+            "", '<div><strong>{}</strong><br>{}</div>',
+            ((label, links) for label, links in forms if links),
         )
+
+    @admin.display(description="Протокол осмотра")
+    def protocol_pdf_link(self, obj):
+        if obj and obj.pk and protocol_available(obj):
+            return format_html('<a href="{}">Открыть PDF</a>',
+                               reverse("admin:inspections_inspection_protocol_pdf", args=(obj.pk,)))
+        return "В записи нет реквизитов осмотра"
 
     def get_urls(self):
         return [
             path("<int:object_id>/act/<slug:party_key>.pdf", self.admin_site.admin_view(self.act_pdf),
                  name="inspections_inspection_act_pdf"),
+            path("<int:object_id>/protocol.pdf", self.admin_site.admin_view(self.protocol_pdf),
+                 name="inspections_inspection_protocol_pdf"),
+            path("<int:object_id>/<slug:variant>/<slug:party_key>.pdf", self.admin_site.admin_view(self.act_pdf),
+                 name="inspections_inspection_variant_pdf"),
         ] + super().get_urls()
 
-    def act_pdf(self, request, object_id, party_key):
+    def act_pdf(self, request, object_id, party_key, variant="act"):
         obj = self.get_object(request, str(object_id))
-        if obj is None:
+        if obj is None or variant not in ("act", "legacy", "mandatory"):
             raise Http404
         if not self.can_print_act(request, obj):
             raise PermissionDenied
         violations = list(obj.violations.select_related("requirement", "normative_doc").order_by("seq_no", "pk"))
-        party = next((party for party in party_options(obj, violations) if party.key == party_key), None)
+        party = next((party for party in party_options(obj, violations, variant) if party.key == party_key), None)
         if party is None:
             raise Http404
-        response = HttpResponse(render_act(obj, party, violations), content_type="application/pdf")
-        response["Content-Disposition"] = f'inline; filename="inspection-{obj.pk}-{party.key}.pdf"'
-        return response
+        return pdf_response(render_act(obj, party, violations, variant), f"inspection-{obj.pk}-{variant}-{party.key}.pdf")
+
+    def protocol_pdf(self, request, object_id):
+        obj = self.get_object(request, str(object_id))
+        if obj is None or not protocol_available(obj):
+            raise Http404
+        if not self.has_view_or_change_permission(request, obj):
+            raise PermissionDenied
+        return pdf_response(render_protocol(obj), f"inspection-{obj.pk}-protocol.pdf")
 
     @admin.display(description="проверяющие")
     def inspector_names(self, obj):
