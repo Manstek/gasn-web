@@ -6,7 +6,8 @@ from django.test import TestCase
 from django.urls import reverse
 from reportlab.platypus import Paragraph
 
-from .act_pdf import PARTIES, registry_url, render_act, render_protocol
+from core.models import Organization
+from .act_pdf import APPEAL_URL, PARTIES, qr_drawing, registry_url, render_act, render_protocol
 from .models import Inspection, InspectionForm, InspectionParticipant, PreventiveMeasure, Violation
 
 
@@ -58,6 +59,26 @@ class ActPdfTests(TestCase):
         self.act.erknm_code = ""
         self.act.qr_code = "https://example.test/card"
         self.assertEqual(registry_url(self.act, PARTIES[0]), "")
+
+    def test_act_uses_postal_address_and_includes_appeal_notice(self):
+        self.customer.organization = Organization.objects.create(
+            short_name="Заказчик", postal_code="398600", postal_address="г. Липецк, ул. Ленина, 1",
+            legal_address="МИФНС №6 Липецкой области",
+        )
+        self.customer.save(update_fields=["organization"])
+
+        with patch("inspections.act_pdf.Paragraph", wraps=Paragraph) as paragraph, \
+                patch("inspections.act_pdf.qr_drawing", wraps=qr_drawing) as draw_qr:
+            render_act(self.act, PARTIES[1], [])
+
+        body = " ".join(call.args[0] for call in paragraph.call_args_list)
+        self.assertIn("398600, г. Липецк, ул. Ленина, 1", body)
+        self.assertNotIn("МИФНС", body)
+        self.assertIn("Порядок обжалования", body)
+        self.assertIn(f'href="{APPEAL_URL}"', body)
+        self.assertEqual([call.args[0] for call in draw_qr.call_args_list], [
+            "https://proverki.gov.ru/portal/public-knm/87654321", APPEAL_URL,
+        ])
 
     def test_representatives_match_the_access_party(self):
         for seq, name in ((1, "Представитель заказчика"), (5, "Представитель застройщика")):

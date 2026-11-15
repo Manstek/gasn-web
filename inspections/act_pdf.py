@@ -52,6 +52,14 @@ FORMS = {
     InspectionForm.DOCUMENTARY: "документарной",
 }
 REGISTRY_URL = "https://proverki.gov.ru/portal/public-knm/"
+APPEAL_URL = "https://knd.gosuslugi.ru/"
+APPEAL_NOTICE = (
+    "В случае несогласия с настоящим актом Вы можете обжаловать его в течение 30 календарных дней "
+    "со дня получения информации о составлении обжалуемого акта (статья 40 Федерального закона "
+    "«О государственном контроле (надзоре) и муниципальном контроле в Российской Федерации») "
+    "через Единый портал государственных и муниципальных услуг. "
+    "Перейдите по ссылке или отсканируйте QR-код."
+)
 EMPTY = "____________________"
 PARTY_SEQUENCES = {"customer": 10, "contractor": 11, "contractor2": 12, "contractor3": 13}
 REPRESENTATIVE_SEQUENCES = {"developer": 5, "customer": 1, "contractor": 2, "contractor2": 4, "contractor3": 6}
@@ -360,8 +368,8 @@ def render_act(inspection, party, violations, variant="act"):
     section("6. Место проведения проверки", address)
     section("7. Контролируемое лицо", lines(
         party.label, organization.full_name or organization.short_name if organization else EMPTY,
+        ", ".join(filter(None, (organization.postal_code, organization.postal_address))) if organization else "",
         f"ИНН {organization.inn}" if organization and organization.inn else "",
-        organization.legal_address if organization else "",
         f"Представитель: {representative_name}" if representative_name else "",
     ))
     section("8. Сроки проведения проверки", lines(
@@ -393,6 +401,13 @@ def render_act(inspection, party, violations, variant="act"):
                                "small"))
     section(f"{result_section + 1}. Приложения к акту", legacy(inspection, "ПрилагДокум"))
     add_signatures(pdf, inspectors, representative_name)
+    if variant == "act":
+        story.append(KeepTogether([
+            paragraph("Порядок обжалования", "section"),
+            paragraph(APPEAL_NOTICE),
+            Paragraph(f'<link href="{APPEAL_URL}">{APPEAL_URL}</link>', pdf.styles["small"]),
+            qr_drawing(APPEAL_URL, size=70),
+        ]))
     return pdf.build()
 
 

@@ -60,3 +60,26 @@ class JournalTests(TestCase):
                 response = self.client.get(url, {"start": self.start, "end": self.end})
                 self.assertEqual(response["Content-Type"], "application/pdf")
                 self.assertTrue(response.content.startswith(b"%PDF-"))
+
+    def test_journals_sort_registration_numbers_numerically(self):
+        OutgoingLetter.objects.bulk_create([
+            OutgoingLetter(number="316/01-13", date=self.start, legacy_extra={"Ном": "316"}),
+            OutgoingLetter(number="39/01-13", date=self.start, legacy_extra={"Ном": "39"}),
+            OutgoingLetter(number="2/01-13", date=self.start, legacy_extra={"Ном": "317"}),
+            OutgoingLetter(number="40/01-13", date=self.start),
+            OutgoingLetter(number="1/01-13", date=self.end),
+        ])
+        letters = outgoing_rows(OutgoingLetter.objects.all(), self.start, self.end)
+        self.assertEqual([row[0] for row in letters], [
+            "39/01-13", "40/01-13", "316/01-13", "2/01-13", "1/01-13",
+        ])
+
+        AdminCase.objects.bulk_create([
+            AdminCase(resolution_no=number, resolution_date=when,
+                      legacy_extra={"ДатаПроверки": "2025-01-01"})
+            for number, when in [("10", self.end), ("2", self.end), ("2", self.start), ("б/н", self.end)]
+        ])
+        cases = resolution_rows(AdminCase.objects.all(), self.start, self.end)
+        self.assertEqual([row[:2] for row in cases], [
+            ("2", "01.01.2025"), ("2", "31.01.2025"), ("10", "31.01.2025"), ("б/н", "31.01.2025"),
+        ])

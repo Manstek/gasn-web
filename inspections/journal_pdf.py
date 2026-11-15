@@ -1,6 +1,7 @@
 """Печатные журналы из рабочего меню Access."""
 from datetime import date
 from io import BytesIO
+import re
 from xml.sax.saxutils import escape
 
 from django.utils import timezone
@@ -12,9 +13,20 @@ from reportlab.platypus import LongTable, PageBreak, Paragraph, SimpleDocTemplat
 from .act_pdf import PARTIES, PARTY_SEQUENCES, format_date, legacy, legacy_date, lines, register_fonts
 
 
+def number_key(value):
+    value = value.strip()
+    if re.fullmatch(r"[+-]?[0-9]+", value):
+        return (0, int(value))
+    return (1, value.casefold())
+
+
 def outgoing_rows(queryset, start, end):
-    records = queryset.filter(date__range=(start, end)).select_related("executor").order_by("date", "pk")
-    for letter in records.iterator(chunk_size=250):
+    records = queryset.filter(date__range=(start, end)).select_related("executor")
+    # В Access число хранится отдельно от печатного номера письма.
+    letters = sorted(records.iterator(chunk_size=250), key=lambda letter: (
+        letter.date, number_key(legacy(letter, "Ном") or letter.number.partition("/")[0]), letter.pk,
+    ))
+    for letter in letters:
         yield (letter.number, format_date(letter.date), letter.text or letter.subject,
                letter.addressee, letter.addressee_position, letter.reply_note or letter.reply_reference,
                legacy(letter, "Исполнит") or (letter.executor.short_name if letter.executor else ""))
@@ -23,8 +35,11 @@ def outgoing_rows(queryset, start, end):
 def resolution_rows(queryset, start, end):
     records = queryset.filter(
         resolution_date__range=(max(start, date(2005, 1, 1)), end),
-    ).exclude(resolution_no="").select_related("inspector", "inspection").order_by("resolution_no", "resolution_date", "pk")
-    for case in records.iterator(chunk_size=250):
+    ).exclude(resolution_no="").select_related("inspector", "inspection")
+    cases = sorted(records.iterator(chunk_size=250), key=lambda case: (
+        number_key(case.resolution_no), case.resolution_date, case.pk,
+    ))
+    for case in cases:
         # Основная2 сравнивала дату проверки самого дела, включая дела без связанного акта.
         raw_date = legacy(case, "ДатаПроверки")
         try:
