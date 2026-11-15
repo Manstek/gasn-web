@@ -2,8 +2,8 @@
 {% load admin_urls %}
 
 {% block object-tools-items %}
-{% if journal_title %}
-<li><a href="{% url opts|admin_urlname:'journal' %}">{{ journal_title }} (PDF)</a></li>
-{% endif %}
+{% for url_name, title in journal_links %}
+<li><a href="{% url url_name %}">{{ title }} (PDF)</a></li>
+{% endfor %}
 {{ block.super }}
 {% endblock %}

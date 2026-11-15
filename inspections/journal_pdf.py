@@ -10,6 +10,7 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import LongTable, PageBreak, Paragraph, SimpleDocTemplate, Spacer
 
+from core.models import Expertise
 from .act_pdf import PARTIES, PARTY_SEQUENCES, format_date, legacy, legacy_date, lines, register_fonts
 
 
@@ -100,6 +101,63 @@ def inspection_rows(queryset, start, end):
                lines(*prescriptions), lines(*completion), act.result)
 
 
+def number_and_date(number, when):
+    return f"{number} от {when}" if number and when else number or when
+
+
+def object_registration_rows(queryset, start, end):
+    records = (queryset.filter(case_started__range=(start, end))
+               .select_related("developer", "inspector").prefetch_related("permits", "expertises")
+               .order_by("case_started", "case_number", "pk"))
+    for index, obj in enumerate(records.iterator(chunk_size=250), 1):
+        inspector = obj.inspector
+        permit = next((item for item in obj.permits.all() if item.seq == 1), None)
+        project = min((item for item in obj.expertises.all() if item.kind == Expertise.Kind.PROJECT),
+                      key=lambda item: item.pk, default=None)
+        project_code = legacy(obj, "РегНомПроектДок")
+        designer = legacy(obj, "ПроектРазработан")
+        yield (
+            str(index),
+            lines(obj.case_number, (inspector.name_with_initials or inspector.full_name) if inspector else ""),
+            obj.name, obj.address, obj.developer.short_name if obj.developer else "",
+            lines(number_and_date(permit.number, format_date(permit.issue_date)),
+                  f"до {format_date(permit.valid_until)}" if permit.valid_until else "",
+                  permit.issued_by) if permit else "",
+            lines(number_and_date(legacy(obj, "НомИзвещНачало"), legacy_date(obj, "ДатаИзвещНачало")),
+                  number_and_date(legacy(obj, "РегНомУведомл"), legacy_date(obj, "ДатаУведомлен"))),
+            lines(project.conclusion if project else "", project.issued_by if project else "",
+                  f"Шифр проекта: {project_code}" if project_code else "",
+                  f"Разработан: {designer}" if designer else ""),
+            number_and_date(legacy(obj, "НомПриказа"), format_date(obj.case_started)),
+            format_date(obj.program_date),
+        )
+
+
+def completion_notice_rows(queryset, start, end):
+    notice_date = "ДатаИзвещОСроках"
+    registration_date = "ДатарегИзвОСроках"
+    records = (queryset.filter(date_start__date__range=(start, end), legacy_extra__has_key=registration_date)
+               .select_related("object__developer").prefetch_related("inspector_links__inspector"))
+    registered = ((act, reg_date) for act in records.iterator(chunk_size=250)
+                  if (reg_date := legacy_date(act, registration_date)))
+    ordered = sorted(registered, key=lambda item: (
+        legacy(item[0], notice_date), legacy(item[0], registration_date), item[0].date_start, item[0].pk,
+    ))
+    for index, (act, reg_date) in enumerate(ordered, 1):
+        obj = act.object
+        primary = next(iter(act.inspector_links.all()), None)
+        inspector = primary.inspector if primary else None
+        yield (
+            str(index),
+            lines(obj.case_number if obj else "", (inspector.name_with_initials or inspector.full_name) if inspector else ""),
+            obj.name if obj else "", obj.address if obj else "",
+            obj.developer.short_name if obj and obj.developer else "",
+            number_and_date(legacy(act, "НомИзвещОСроках"), legacy_date(act, notice_date)),
+            number_and_date(legacy(act, "РегистрНомИзвещОСроках"), reg_date),
+            format_date(act.date_start),
+        )
+
+
 JOURNALS = {
     "outgoing": ("Журнал исходящих писем",
                  ("Исходящий №", "Дата", "Содержание", "Адресат", "Должность адресата", "Ответ на письмо", "Исполнитель"),
@@ -112,6 +170,16 @@ JOURNALS = {
                      "Приказ", "Период проверки", "Номер и дата акта", "Предписание и срок", "Фактическое устранение",
                      "Примечание"),
                     (4, 10, 13, 11, 10, 8, 9, 8, 9, 10, 8), inspection_rows),
+    "objects": ("Журнал регистрации объектов",
+                ("№", "Дело и ответственное лицо", "Объект", "Адрес", "Застройщик",
+                 "Разрешение на строительство", "Извещение о начале строительства",
+                 "Экспертиза и проектная документация", "Приказ о\nназначении\nответственного",
+                 "Дата\nпрограммы\nпроверок"),
+                (3, 10, 14, 11, 9, 12, 9, 12, 11, 9), object_registration_rows),
+    "completion-notices": ("Журнал извещений о сроках завершения работ",
+                           ("№", "Дело и ответственное лицо", "Объект", "Адрес", "Застройщик",
+                            "Номер и дата извещения", "Регистрация извещения", "Акт проверки от"),
+                           (4, 12, 23, 16, 15, 12, 11, 7), completion_notice_rows),
 }
 
 

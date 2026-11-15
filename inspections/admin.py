@@ -153,6 +153,7 @@ class PreviousProgramFilter(admin.SimpleListFilter):
 @admin.register(Inspection)
 class InspectionAdmin(JournalAdminMixin, admin.ModelAdmin):
     journal_key = "inspections"
+    additional_journal_keys = ("completion-notices",)
     list_display = ("__str__", "object", "district", "kind", "result", "inspector_names", "is_archived")
     list_filter = ("is_archived", "kind", "form", "district", PreviousProgramFilter)
     search_fields = ("object__name", "result", "erknm_code", "legacy_key", "inspectors__full_name")
@@ -175,9 +176,10 @@ class InspectionAdmin(JournalAdminMixin, admin.ModelAdmin):
     def get_queryset(self, request):
         return super().get_queryset(request).select_related("object", "district").prefetch_related("inspectors")
 
-    def can_print_journal(self, request):
-        return super().can_print_journal(request) and (
-            request.user.has_perm("inspections.view_admincase") or request.user.has_perm("inspections.change_admincase")
+    def can_print_journal(self, request, key):
+        return super().can_print_journal(request, key) and (
+            key != self.journal_key or request.user.has_perm("inspections.view_admincase")
+            or request.user.has_perm("inspections.change_admincase")
         )
 
     def get_fieldsets(self, request, obj=None):

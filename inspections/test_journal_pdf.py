@@ -6,9 +6,10 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from core.models import ConstructionObject, District, Expertise, Inspector, Organization, Permit
 from correspondence.models import OutgoingLetter
-from .journal_pdf import inspection_rows, outgoing_rows, resolution_rows
-from .models import AdminCase, Inspection
+from .journal_pdf import completion_notice_rows, inspection_rows, object_registration_rows, outgoing_rows, resolution_rows
+from .models import AdminCase, Inspection, InspectionInspector, Notice
 
 
 class JournalTests(TestCase):
@@ -83,3 +84,66 @@ class JournalTests(TestCase):
         self.assertEqual([row[:2] for row in cases], [
             ("2", "01.01.2025"), ("2", "31.01.2025"), ("10", "31.01.2025"), ("б/н", "31.01.2025"),
         ])
+
+    def test_object_registration_uses_case_opening_and_access_columns(self):
+        district = District.objects.create(name="Район")
+        organization = Organization.objects.create(short_name="Застройщик")
+        inspector = Inspector.objects.create(full_name="Иванов Иван Иванович", name_with_initials="И.И. Иванов")
+        obj = ConstructionObject.objects.create(
+            district=district, developer=organization, inspector=inspector, name="Объект", address="Адрес",
+            case_number="Д-1", case_started=self.end, program_date=self.start,
+            legacy_extra={"НомИзвещНачало": "И-1", "ДатаИзвещНачало": "2025-01-08",
+                          "РегНомУведомл": "Р-1", "ДатаУведомлен": "2025-01-09",
+                          "РегНомПроектДок": "П-1", "ПроектРазработан": "Проектировщик", "НомПриказа": "ПР-1"},
+        )
+        Permit.objects.create(object=obj, seq=2, number="Второе")
+        Permit.objects.create(object=obj, seq=1, number="РС-1", issue_date=self.start,
+                              valid_until=self.end, issued_by="Орган")
+        Expertise.objects.create(object=obj, kind=Expertise.Kind.ECOLOGICAL, conclusion="Другая экспертиза")
+        Expertise.objects.create(object=obj, conclusion="Э-1", issued_by="Эксперт")
+        ConstructionObject.objects.create(district=district, name="Без дела", start_date=self.start)
+
+        self.assertEqual(list(object_registration_rows(ConstructionObject.objects.all(), self.start, self.end)), [
+            ("1", "Д-1\nИ.И. Иванов", "Объект", "Адрес", "Застройщик",
+             "РС-1 от 01.01.2025\nдо 31.01.2025\nОрган", "И-1 от 08.01.2025\nР-1 от 09.01.2025",
+             "Э-1\nЭксперт\nШифр проекта: П-1\nРазработан: Проектировщик",
+             "ПР-1 от 31.01.2025", "01.01.2025"),
+        ])
+
+    def test_completion_notices_use_registered_details_from_inspections(self):
+        when = timezone.make_aware(datetime(2025, 1, 31, 23, 59))
+        first = Inspection.objects.create(date_start=when, legacy_extra={
+            "НомИзвещОСроках": "И-2", "ДатаИзвещОСроках": "2024-12-05", "ДатарегИзвОСроках": "2024-12-10",
+        })
+        Inspection.objects.create(date_start=when, legacy_extra={"НомИзвещОСроках": "Без регистрации"})
+        Inspection.objects.create(date_start=when, legacy_extra={
+            "НомИзвещОСроках": "И-1", "ДатаИзвещОСроках": "2024-12-01",
+            "РегистрНомИзвещОСроках": "Р-1", "ДатарегИзвОСроках": "2024-12-08",
+        })
+        Notice.objects.create(reg_date=self.start, reg_number="Из отдельного журнала")
+        inspector = Inspector.objects.create(full_name="Иванов Иван Иванович", name_with_initials="И.И. Иванов")
+        InspectionInspector.objects.create(inspection=first, inspector=inspector)
+
+        rows = list(completion_notice_rows(Inspection.objects.all(), self.start, self.end))
+        self.assertEqual([row[5:] for row in rows], [
+            ("И-1 от 01.12.2024", "Р-1 от 08.12.2024", "31.01.2025"),
+            ("И-2 от 05.12.2024", "10.12.2024", "31.01.2025"),
+        ])
+        self.assertEqual(rows[1][1], "И.И. Иванов")
+
+    def test_new_journal_links_and_pdf_permissions(self):
+        user = get_user_model().objects.create_user("registry-reader", is_staff=True)
+        self.client.force_login(user)
+        journals = [
+            ("core_constructionobject", "journal", "view_constructionobject"),
+            ("inspections_inspection", "journal_completion_notices", "view_inspection"),
+        ]
+        for model, route, permission in journals:
+            with self.subTest(model=model):
+                url = reverse(f"admin:{model}_{route}")
+                self.assertEqual(self.client.get(url).status_code, 403)
+                user.user_permissions.add(Permission.objects.get(codename=permission))
+                self.assertContains(self.client.get(reverse(f"admin:{model}_changelist")), url)
+                response = self.client.get(url, {"start": self.start, "end": self.end})
+                self.assertEqual(response["Content-Type"], "application/pdf")
+                self.assertTrue(response.content.startswith(b"%PDF-"))

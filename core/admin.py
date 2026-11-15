@@ -1,6 +1,7 @@
 from django.contrib import admin
 from django.urls import reverse
 from django.utils.html import format_html
+from inspections.journal_admin import JournalAdminMixin
 from photos.admin import ObjectPhotoInline
 
 from .models import (ConstructionKind, ConstructionObject, Department, District, Expertise, Inspector,
@@ -140,7 +141,8 @@ class ExpertiseInline(admin.TabularInline):
 
 
 @admin.register(ConstructionObject)
-class ConstructionObjectAdmin(admin.ModelAdmin):
+class ConstructionObjectAdmin(JournalAdminMixin, admin.ModelAdmin):
+    journal_key = "objects"
     list_display = ("legacy_code", "short_name", "district", "kind", "inspector", "developer",
                     "planned_date", "is_archived")
     list_display_links = ("legacy_code", "short_name")
