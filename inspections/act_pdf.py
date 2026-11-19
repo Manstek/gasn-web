@@ -284,6 +284,22 @@ class PrintDocument:
         return self.output.getvalue()
 
 
+def permit_details(obj):
+    if not obj:
+        return ""
+    permits = sorted(obj.permits.all(), key=lambda permit: permit.seq, reverse=True)
+    # Access выбирает последнее заполненное значение каждого реквизита отдельно.
+    number = next((permit.number for permit in permits if permit.number), "")
+    issued = next((permit.issue_date for permit in permits if permit.issue_date), None)
+    valid = next((permit.extended_until or permit.valid_until for permit in permits
+                  if permit.extended_until or permit.valid_until), None)
+    return lines(
+        f"Разрешение на строительство № {number}" if number else "",
+        f"от {format_date(issued)}" if issued else "",
+        f"Срок действия до {format_date(valid)}" if valid else "",
+    )
+
+
 def render_act(inspection, party, violations, variant="act"):
     mandatory = variant == "mandatory"
     archived_form = variant == "legacy"
@@ -313,7 +329,7 @@ def render_act(inspection, party, violations, variant="act"):
         and not any(violation_group(v) in candidate.aliases for candidate in PARTIES)
         for v in violations
     )
-    kind = " внеплановой" if inspection.kind == InspectionKind.UNSCHEDULED else ""
+    kind = " внеплановой" if documentary or inspection.kind == InspectionKind.UNSCHEDULED else ""
     if mandatory:
         title = "Акт обязательного профилактического визита"
     elif archived_form:
@@ -392,7 +408,12 @@ def render_act(inspection, party, violations, variant="act"):
     )) if mandatory else lines(*(
         legacy(inspection, k) for k in ("ИмеющДок", "ПредстДок", "МежведДок", "ИныеДок", "ПредстДокум")
     )))
-    section(f"{result_section}. Результаты проверки", lines(inspection.result, inspection.works_on_day, inspection.text,
+    section(f"{result_section}. Результаты проверки", lines(
+            "В ходе проверки представлена производственная и исполнительная документация "
+            "по строительству (реконструкции) объекта капитального строительства."
+            if documentary and legacy(inspection, "ПредстИспДок").casefold() == "да" else "",
+            permit_details(obj) if documentary else "",
+            inspection.result, inspection.works_on_day, inspection.text,
             inspection.no_violations, inspection.unfulfilled_prescription, inspection.proposals,
             legacy(inspection, "ФактУстрНаруш"), legacy(inspection, "ПричинаОтказа")))
     pdf.add_violations(relevant)
@@ -432,7 +453,7 @@ def render_protocol(inspection):
     obj = inspection.object
     pdf = PrintDocument(f"ПРОТОКОЛ ОСМОТРА № {number or '____'}")
     pdf.field("Место составления", inspection.district.name if inspection.district else inspection.place)
-    pdf.field("Дата составления", legacy_date(inspection, end))
+    pdf.field("Дата и время составления", legacy_date(inspection, end, time=True))
     pdf.field("Номер дела", obj.case_number if obj else "")
     inspectors = inspector_names(inspection)
     pdf.section("Должностные лица", lines(*inspectors))
@@ -452,7 +473,7 @@ def render_protocol(inspection):
     pdf.section("Приложения к протоколу", legacy(inspection, "ПрилОсмотр2") or legacy(inspection, "ПрилПротОпрос"))
     pdf.section("Подписи должностных лиц", lines(*(f"{name}  {EMPTY}" for name in inspectors)))
     pdf.section("С протоколом ознакомлен(а), экземпляр получил(а)",
-                lines(*(f"{name}  {EMPTY}" for _, name in representatives)))
+                lines(*(f"{name}\nДата __________     Подпись {EMPTY}" for _, name in representatives)))
     return pdf.build()
 
 

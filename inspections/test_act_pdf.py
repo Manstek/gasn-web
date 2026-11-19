@@ -6,7 +6,9 @@ from django.test import TestCase
 from django.urls import reverse
 from reportlab.platypus import Paragraph
 
-from core.models import Organization
+from datetime import date
+
+from core.models import ConstructionObject, District, Organization, Permit
 from .act_pdf import APPEAL_URL, PARTIES, qr_drawing, registry_url, render_act, render_protocol
 from .models import Inspection, InspectionForm, InspectionParticipant, PreventiveMeasure, Violation
 
@@ -101,6 +103,34 @@ class ActPdfTests(TestCase):
         self.assertIn("ПРОТОКОЛ ОСМОТРА № П-2", body)
         self.assertIn("02.01.2025 11:00", body)
         self.assertNotIn("01.01.2025 11:00", body)
+        self.assertIn("Дата и время составления: 02.01.2025 11:00", body)
+
+    def test_documentary_result_uses_latest_filled_permit_details(self):
+        obj = ConstructionObject.objects.create(district=District.objects.create(name="Район"), name="Объект")
+        Permit.objects.create(object=obj, seq=1, number="РС-1", issue_date=date(2022, 3, 21),
+                              valid_until=date(2024, 9, 21))
+        Permit.objects.create(object=obj, seq=2, number="РС-2", issue_date=date(2022, 8, 2),
+                              valid_until=date(2025, 4, 24), extended_until=date(2025, 8, 1))
+        Permit.objects.create(object=obj, seq=3, issued_by="Орган без новых реквизитов")
+        self.act.object = obj
+        self.act.form = InspectionForm.DOCUMENTARY
+        self.act.legacy_extra = {"ПредстИспДок": "Да"}
+        with patch("inspections.act_pdf.Paragraph", wraps=Paragraph) as paragraph:
+            render_act(self.act, PARTIES[0], [])
+        body = " ".join(call.args[0] for call in paragraph.call_args_list)
+        self.assertIn("ДОКУМЕНТАРНОЙ ВНЕПЛАНОВОЙ", body)
+        self.assertIn("Разрешение на строительство № РС-2", body)
+        self.assertIn("от 02.08.2022", body)
+        self.assertIn("Срок действия до 01.08.2025", body)
+        self.assertIn("представлена производственная и исполнительная документация", body)
+        self.assertNotIn("РС-1", body)
+
+    def test_protocol_includes_date_and_signature_for_each_representative(self):
+        InspectionParticipant.objects.create(inspection=self.act, seq=5, role="present", full_name="Представитель")
+        with patch("inspections.act_pdf.Paragraph", wraps=Paragraph) as paragraph:
+            render_protocol(self.act)
+        body = " ".join(call.args[0] for call in paragraph.call_args_list)
+        self.assertIn("Представитель<br/>Дата __________     Подпись", body)
 
     def test_print_forms_open_from_admin_when_required_data_is_available(self):
         self.client.force_login(get_user_model().objects.create_superuser("admin"))
