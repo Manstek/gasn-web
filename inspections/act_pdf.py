@@ -300,6 +300,22 @@ def permit_details(obj):
     )
 
 
+def party_contract(inspection, party, organization):
+    suffix = {"customer": "Зак", "contractor": "Под1", "contractor2": "Под2", "contractor3": "Под3"}.get(party.key)
+    if not suffix or not organization:
+        return ""
+    function = {
+        "технический заказчик": "технического заказчика",
+        "строительный контроль": "строительного контроля",
+        "подрядчик": "строительного подряда",
+    }.get(legacy(inspection, "Деят" + suffix).casefold())
+    if not function:
+        return ""
+    contract = legacy(inspection, "Договор" + suffix)
+    return (f"{organization.short_name} осуществляет функцию {function} на основании договора "
+            f"{contract or EMPTY}")
+
+
 def render_act(inspection, party, violations, variant="act"):
     mandatory = variant == "mandatory"
     archived_form = variant == "legacy"
@@ -341,7 +357,7 @@ def render_act(inspection, party, violations, variant="act"):
     paragraph, section, story = pdf.paragraph, pdf.section, pdf.story
     story.extend((
         paragraph(f"Место составления: {inspection.place or EMPTY}"),
-        paragraph(f"Дата составления: {format_date((inspection.date_end or inspection.date_start) if archived_form else inspection.act_date) or EMPTY}"),
+        paragraph(f"Дата составления: {format_date((inspection.date_end or inspection.date_start) if archived_form else inspection.act_date, time=archived_form or mandatory) or EMPTY}"),
         paragraph(f"Номер дела: {(obj.case_number if obj else '') or EMPTY}      Экземпляр № ____"),
     ))
     if archived_form:
@@ -363,7 +379,10 @@ def render_act(inspection, party, violations, variant="act"):
         pdf.add_violations(relevant, historical=True)
         if unresolved_count:
             pdf.field("Нарушения без однозначного контролируемого лица", str(unresolved_count))
-        section("Сведения о записи в журнале учёта проверок")
+        section("Сведения о записи в журнале учёта проверок",
+                f"Отметка о внесении записи {EMPTY}\n"
+                f"Отметка об отсутствии журнала {EMPTY}\n"
+                f"Подпись проверяющего {EMPTY}     Подпись представителя {EMPTY}")
         section("Прилагаемые к акту документы", legacy(inspection, "ПрилагДокум"))
         add_signatures(pdf, inspectors, representative_name)
         return pdf.build()
@@ -388,7 +407,7 @@ def render_act(inspection, party, violations, variant="act"):
         f"ИНН {organization.inn}" if organization and organization.inn else "",
         f"Представитель: {representative_name}" if representative_name else "",
     ))
-    section("8. Сроки проведения проверки", lines(
+    section("8. Сроки обязательного профилактического визита" if mandatory else "8. Сроки проведения проверки", lines(
         duration(inspection),
         f"Продолжительность взаимодействия: {legacy(inspection, 'СрокВзаимод')}" if legacy(inspection, "СрокВзаимод") else "",
         f"Причина приостановления: {legacy(inspection, 'ПричинаПриост')}" if legacy(inspection, "ПричинаПриост") else "",
@@ -402,17 +421,22 @@ def render_act(inspection, party, violations, variant="act"):
         section("10. Проверочные листы", "Проверочные листы не применялись.")
         document_section = 11
         result_section = 12
-    document_heading = ("Протоколы, заполненные при визите" if mandatory else "Рассмотренные документы и сведения")
-    section(f"{document_section}. {document_heading}", lines(*(
-        legacy(inspection, key) for key in ("НомПротОсмотр", "НомПротОсмотр2", "ПрилПротОпрос", "ПрилОсмотр2")
-    )) if mandatory else lines(*(
-        legacy(inspection, k) for k in ("ИмеющДок", "ПредстДок", "МежведДок", "ИныеДок", "ПредстДокум")
-    )))
+    if mandatory:
+        # В R_001 раздел 10 оставлен для проверочных листов без привязанного поля.
+        section("10. Проверочные листы")
+    else:
+        section(f"{document_section}. Рассмотренные документы и сведения", lines(*(
+            legacy(inspection, k) for k in ("ИмеющДок", "ПредстДок", "МежведДок", "ИныеДок", "ПредстДокум")
+        )))
+    activity = "обязательного профилактического визита" if mandatory else "проверки"
     section(f"{result_section}. Результаты проверки", lines(
-            "В ходе проверки представлена производственная и исполнительная документация "
+            f"В ходе {activity} представлена производственная и исполнительная документация "
             "по строительству (реконструкции) объекта капитального строительства."
-            if documentary and legacy(inspection, "ПредстИспДок").casefold() == "да" else "",
-            permit_details(obj) if documentary else "",
+            if (documentary or mandatory) and legacy(inspection, "ПредстИспДок").casefold() == "да" else "",
+            "Произведён осмотр объекта, в ходе которого велась фотосъёмка." if mandatory else "",
+            permit_details(obj) if documentary or mandatory else "",
+            party_contract(inspection, party, organization) if mandatory else "",
+            legacy(inspection, "Деятельность") if mandatory else "",
             inspection.result, inspection.works_on_day, inspection.text,
             inspection.no_violations, inspection.unfulfilled_prescription, inspection.proposals,
             legacy(inspection, "ФактУстрНаруш"), legacy(inspection, "ПричинаОтказа")))
@@ -422,7 +446,7 @@ def render_act(inspection, party, violations, variant="act"):
                                "small"))
     section(f"{result_section + 1}. Приложения к акту", legacy(inspection, "ПрилагДокум"))
     add_signatures(pdf, inspectors, representative_name)
-    if variant == "act":
+    if variant in ("act", "mandatory"):
         story.append(KeepTogether([
             paragraph("Порядок обжалования", "section"),
             paragraph(APPEAL_NOTICE),
@@ -488,7 +512,12 @@ def render_preventive_visit(measure):
     pdf.field("Вид мероприятия", measure.kind)
     pdf.field("Форма профилактического визита", measure.form)
     pdf.field("Дата проведения профилактического визита", format_date(measure.conducted_date))
-    pdf.field("Место проведения профилактического визита", measure.place)
+    place = measure.place
+    if not place:
+        onsite = measure.form.strip().casefold() == (
+            "профилактическая беседа по месту осуществления деятельности контролируемого лица")
+        place = (measure.object.address if measure.object else "") if onsite else "г.Липецк, ул. Доватора, 12Б"
+    pdf.field("Место проведения профилактического визита", place)
     organization = measure.organization
     pdf.section("Контролируемое лицо", (organization.full_name or organization.short_name) if organization else "")
     if measure.object:

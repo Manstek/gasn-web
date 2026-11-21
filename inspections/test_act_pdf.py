@@ -6,10 +6,11 @@ from django.test import TestCase
 from django.urls import reverse
 from reportlab.platypus import Paragraph
 
-from datetime import date
+from datetime import date, datetime
+from django.utils import timezone
 
 from core.models import ConstructionObject, District, Organization, Permit
-from .act_pdf import APPEAL_URL, PARTIES, qr_drawing, registry_url, render_act, render_protocol
+from .act_pdf import APPEAL_URL, PARTIES, qr_drawing, registry_url, render_act, render_preventive_visit, render_protocol
 from .models import Inspection, InspectionForm, InspectionParticipant, PreventiveMeasure, Violation
 
 
@@ -131,6 +132,64 @@ class ActPdfTests(TestCase):
             render_protocol(self.act)
         body = " ".join(call.args[0] for call in paragraph.call_args_list)
         self.assertIn("Представитель<br/>Дата __________     Подпись", body)
+
+    def test_mandatory_visit_includes_permit_and_documentation_mark(self):
+        obj = ConstructionObject.objects.create(district=District.objects.create(name="Район"), name="Объект")
+        Permit.objects.create(object=obj, number="РС-ОПВ", issue_date=date(2024, 1, 15))
+        self.act.object = obj
+        self.act.legacy_extra = {
+            "ОснованиеОбПрофВиз": "Основание", "ПредстИспДок": "Да",
+            "НомПротОсмотр": "П-Осмотр", "ПрилПротОпрос": "Приложение к протоколу",
+        }
+        with patch("inspections.act_pdf.Paragraph", wraps=Paragraph) as paragraph:
+            render_act(self.act, PARTIES[0], [], variant="mandatory")
+        body = " ".join(call.args[0] for call in paragraph.call_args_list)
+        self.assertIn("В ходе обязательного профилактического визита представлена", body)
+        self.assertIn("Разрешение на строительство № РС-ОПВ", body)
+        self.assertIn("от 15.01.2024", body)
+        self.assertIn("10. Проверочные листы", body)
+        self.assertNotIn("Протоколы, заполненные при визите", body)
+        self.assertNotIn("Приложение к протоколу", body)
+        self.assertIn("Порядок обжалования", body)
+        self.assertIn(f'href="{APPEAL_URL}"', body)
+
+    def test_mandatory_visit_prints_contractor_function_and_agreement(self):
+        self.customer.organization = Organization.objects.create(short_name="Техзаказчик")
+        self.customer.save(update_fields=["organization"])
+        self.act.act_date = timezone.make_aware(datetime(2026, 1, 21, 11))
+        self.act.legacy_extra = {
+            "ОснованиеОбПрофВиз": "Основание", "ДеятЗак": "Технический заказчик", "ДоговорЗак": "№ 1 от 01.06.2021",
+        }
+        with patch("inspections.act_pdf.Paragraph", wraps=Paragraph) as paragraph:
+            render_act(self.act, PARTIES[1], [], variant="mandatory")
+        body = " ".join(call.args[0] for call in paragraph.call_args_list)
+        self.assertIn("Дата составления: 21.01.2026 11:00", body)
+        self.assertIn("Техзаказчик осуществляет функцию технического заказчика на основании договора № 1 от 01.06.2021", body)
+
+    def test_preventive_visit_place_matches_access_query_and_preserves_entered_place(self):
+        obj = ConstructionObject.objects.create(
+            district=District.objects.create(name="Район"), name="Объект", address="Адрес объекта")
+        measure = PreventiveMeasure(object=obj, form="ВКС")
+        for form, place, expected in [
+            ("ВКС", "", "г.Липецк, ул. Доватора, 12Б"),
+            ("профилактическая беседа по месту осуществления деятельности контролируемого лица", "", "Адрес объекта"),
+            ("ВКС", "Уточнённый адрес", "Уточнённый адрес"),
+        ]:
+            with self.subTest(form=form, place=place):
+                measure.form, measure.place = form, place
+                with patch("inspections.act_pdf.Paragraph", wraps=Paragraph) as paragraph:
+                    render_preventive_visit(measure)
+                body = " ".join(call.args[0] for call in paragraph.call_args_list)
+                self.assertIn(f"Место проведения профилактического визита: {expected}", body)
+
+    def test_legacy_act_prints_compilation_time_and_journal_marks(self):
+        self.act.date_end = timezone.make_aware(datetime(2025, 4, 1, 10))
+        with patch("inspections.act_pdf.Paragraph", wraps=Paragraph) as paragraph:
+            render_act(self.act, PARTIES[0], [], variant="legacy")
+        body = " ".join(call.args[0] for call in paragraph.call_args_list)
+        self.assertIn("Дата составления: 01.04.2025 10:00", body)
+        self.assertIn("Отметка о внесении записи", body)
+        self.assertIn("Отметка об отсутствии журнала", body)
 
     def test_print_forms_open_from_admin_when_required_data_is_available(self):
         self.client.force_login(get_user_model().objects.create_superuser("admin"))

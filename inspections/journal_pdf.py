@@ -108,7 +108,7 @@ def number_and_date(number, when):
 def object_registration_rows(queryset, start, end):
     records = (queryset.filter(case_started__range=(start, end))
                .select_related("developer", "inspector").prefetch_related("permits", "expertises")
-               .order_by("case_started", "case_number", "pk"))
+               .order_by("case_started__year", "case_started__quarter", "case_number", "case_started", "pk"))
     for index, obj in enumerate(records.iterator(chunk_size=250), 1):
         inspector = obj.inspector
         permit = next((item for item in obj.permits.all() if item.seq == 1), None)

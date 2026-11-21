@@ -110,6 +110,20 @@ class JournalTests(TestCase):
              "ПР-1 от 31.01.2025", "01.01.2025"),
         ])
 
+    def test_object_registration_sorts_by_quarter_then_case_number(self):
+        district = District.objects.create(name="Район")
+        for number, opened in [
+            ("20", date(2025, 1, 2)), ("10", date(2025, 3, 1)),
+            ("01", date(2025, 4, 1)), ("99", date(2024, 12, 31)),
+        ]:
+            ConstructionObject.objects.create(
+                district=district, name="Объект", case_number=number, case_started=opened,
+            )
+        rows = object_registration_rows(
+            ConstructionObject.objects.all(), date(2024, 1, 1), date(2025, 12, 31),
+        )
+        self.assertEqual([row[1] for row in rows], ["99", "10", "20", "01"])
+
     def test_completion_notices_use_registered_details_from_inspections(self):
         when = timezone.make_aware(datetime(2025, 1, 31, 23, 59))
         first = Inspection.objects.create(date_start=when, legacy_extra={
