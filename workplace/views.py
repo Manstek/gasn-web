@@ -17,7 +17,7 @@ from correspondence.models import IncomingLetter, OutgoingLetter
 from inspections.act_pdf import INSPECTION_PRINT_FORMS, party_options, protocol_available, render_act, render_protocol
 from inspections.journal_admin import JournalPeriod
 from inspections.journal_pdf import JOURNALS, render_journal
-from inspections.models import AdminCase, Inspection, InspectionParticipant, Violation
+from inspections.models import AdminCase, Inspection, InspectionParticipant, PreventiveMeasure, Violation
 from photos.models import Photo
 from photos.storage import photo_path
 
@@ -35,6 +35,8 @@ def context(request, **kwargs):
         "access_participants": can_view(request.user, "inspections.inspectionparticipant"),
         "access_incoming": can_view(request.user, "correspondence.incomingletter"),
         "access_outgoing": can_view(request.user, "correspondence.outgoingletter"),
+        "access_preventive": can_view(request.user, "inspections.preventivemeasure"),
+        "access_cases": can_view(request.user, "inspections.admincase"),
         "profile": Inspector.objects.filter(user=request.user).first(),
         "today": timezone.localdate(),
         **kwargs,
@@ -127,10 +129,12 @@ def dashboard(request):
             if data["access_inspections"] else [],
         scope="mine" if profile and request.GET.get("scope", "mine") != "all" else "all",
     )
-    for key, model in (("incoming", IncomingLetter), ("outgoing", OutgoingLetter)):
+    for key, model in (("incoming", IncomingLetter), ("outgoing", OutgoingLetter),
+                       ("preventive", PreventiveMeasure), ("cases", AdminCase)):
         qs = model.objects.all()
         if data["scope"] == "mine":
-            qs = qs.filter(executor=profile) if profile else qs.none()
+            field = "executor" if key in ("incoming", "outgoing") else "inspector"
+            qs = qs.filter(**{field: profile}) if profile else qs.none()
         data[key + "_count"] = qs.count() if data["access_" + key] else None
     return render(request, "workplace/dashboard.html", data)
 
@@ -406,7 +410,8 @@ def photo_file(request, pk):
 @login_required
 @require_GET
 def organization_lookup(request):
-    if not (can_view(request.user, "core.constructionobject") or can_view(request.user, "inspections.inspection")):
+    if not any(can_view(request.user, model) for model in (
+            "core.constructionobject", "inspections.inspection", "inspections.preventivemeasure")):
         raise PermissionDenied
     query = request.GET.get("q", "").strip()[:200]
     rows = Organization.objects.none()

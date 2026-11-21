@@ -501,6 +501,14 @@ def render_protocol(inspection):
     return pdf.build()
 
 
+def preventive_visit_place(measure):
+    if measure.place:
+        return measure.place
+    onsite = measure.form.strip().casefold() == (
+        "профилактическая беседа по месту осуществления деятельности контролируемого лица")
+    return (measure.object.address if measure.object else "") if onsite else "г.Липецк, ул. Доватора, 12Б"
+
+
 def render_preventive_visit(measure):
     pdf = PrintDocument(f"АКТ ПРОФИЛАКТИЧЕСКОГО ВИЗИТА № {measure.act_no or '____'}")
     pdf.field("Место составления", measure.act_place)
@@ -512,12 +520,7 @@ def render_preventive_visit(measure):
     pdf.field("Вид мероприятия", measure.kind)
     pdf.field("Форма профилактического визита", measure.form)
     pdf.field("Дата проведения профилактического визита", format_date(measure.conducted_date))
-    place = measure.place
-    if not place:
-        onsite = measure.form.strip().casefold() == (
-            "профилактическая беседа по месту осуществления деятельности контролируемого лица")
-        place = (measure.object.address if measure.object else "") if onsite else "г.Липецк, ул. Доватора, 12Б"
-    pdf.field("Место проведения профилактического визита", place)
+    pdf.field("Место проведения профилактического визита", preventive_visit_place(measure))
     organization = measure.organization
     pdf.section("Контролируемое лицо", (organization.full_name or organization.short_name) if organization else "")
     if measure.object:

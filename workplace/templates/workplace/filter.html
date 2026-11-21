@@ -1,5 +1,5 @@
 <form method="get" class="filters panel">
-{% for field in filter %}<div class="field {% if field.name == 'q' %}search-field{% endif %}">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}
+{% for field in filter %}{% if field.is_hidden %}{{ field }}{{ field.errors }}{% else %}<div class="field {% if field.name == 'q' %}search-field{% endif %}">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endif %}{% endfor %}
 <div class="filter-actions"><button class="button primary">Найти</button><a class="button" href="{{ request.path }}?scope=all">Сбросить</a></div>{{ filter.non_field_errors }}
 </form>
 {% if not profile %}<p class="hint">Чтобы пользоваться фильтром «Мои записи», свяжите учётную запись с инспектором в справочнике инспекторов. Это может сделать администратор.</p>{% endif %}

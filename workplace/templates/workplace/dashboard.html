@@ -14,5 +14,8 @@
 {% if access_incoming %}<a class="panel report-card" href="{% url 'workplace:incoming_list' %}?scope={{ scope }}"><span class="eyebrow">Корреспонденция</span><h2>Входящие письма · {{ incoming_count }}</h2><span>Открыть список →</span></a>{% endif %}
 {% if access_outgoing %}<a class="panel report-card" href="{% url 'workplace:outgoing_list' %}?scope={{ scope }}"><span class="eyebrow">Корреспонденция</span><h2>Исходящие письма · {{ outgoing_count }}</h2><span>Открыть список →</span></a>{% endif %}
 </div>{% endif %}
-{% if not access_objects and not access_inspections and not access_violations and not access_incoming and not access_outgoing %}<div class="empty panel">У учётной записи нет прав на рабочие разделы. Попросите администратора назначить необходимые права.</div>{% endif %}
+{% if access_preventive or access_cases %}<div class="report-grid">
+{% if access_preventive %}<a class="panel report-card" href="{% url 'workplace:preventive_list' %}?scope={{ scope }}"><span class="eyebrow">Профилактика</span><h2>Мероприятия · {{ preventive_count }}</h2><span>Открыть список →</span></a>{% endif %}
+{% if access_cases %}<a class="panel report-card" href="{% url 'workplace:case_list' %}?scope={{ scope }}"><span class="eyebrow">Административное производство</span><h2>Административные дела · {{ cases_count }}</h2><span>Открыть список →</span></a>{% endif %}</div>{% endif %}
+{% if not access_objects and not access_inspections and not access_violations and not access_incoming and not access_outgoing and not access_preventive and not access_cases %}<div class="empty panel">У учётной записи нет прав на рабочие разделы. Попросите администратора назначить необходимые права.</div>{% endif %}
 {% endblock %}
