@@ -1,0 +1,23 @@
+{% extends 'workplace/base.html' %}
+{% block content %}
+<a class="back" href="{% url 'workplace:incoming_list' %}">← Входящие письма</a>
+<div class="page-heading">
+  <div><div class="eyebrow">Корреспонденция · Входящее</div><h1>Входящее № {{ letter.reg_no|default:letter.letter_no|default:"—" }}</h1><p class="muted">Зарегистрировано {{ letter.reg_date|date:"d.m.Y"|default:"без даты" }}</p></div>
+  <div class="actions">
+    {% if perms.correspondence.change_incomingletter %}<a class="button" href="{% url 'workplace:incoming_edit' letter.pk %}">Изменить</a>{% endif %}
+    {% if access_outgoing and perms.correspondence.add_outgoingletter %}<a class="button primary" href="{% url 'workplace:outgoing_create' %}?reply={{ letter.pk }}">Подготовить ответ</a>{% endif %}
+  </div>
+</div>
+<div class="detail-grid">
+  <section class="panel"><h2>Реквизиты письма</h2><dl>
+    <dt>Отправитель</dt><dd>{{ letter.correspondent|default:"—"|linebreaksbr }}</dd><dt>Номер письма</dt><dd>{{ letter.letter_no|default:"—" }}</dd><dt>Дата письма</dt><dd>{{ letter.letter_date|date:"d.m.Y"|default:"—" }}</dd><dt>Район</dt><dd>{{ letter.district|default:letter.district_raw|default:"—" }}</dd>
+  </dl></section>
+  <section class="panel"><h2>Исполнение</h2><dl>
+    <dt>Исполнитель</dt><dd>{{ letter.executor.full_name|default:"—" }}</dd><dt>Отдел</dt><dd>{{ letter.department|default:"—" }}</dd><dt>Срок исполнения</dt><dd>{{ letter.deadline|date:"d.m.Y"|default:"—" }}</dd><dt>Отметка</dt><dd>{{ letter.completion_mark|default:"Не указана" }}</dd>
+  </dl></section>
+</div>
+<section class="panel"><h2>Содержание</h2><div class="prose">{{ letter.summary|default:"Содержание не заполнено."|linebreaksbr }}</div>
+{% if letter.resolution %}<h3>Резолюция</h3><div class="prose">{{ letter.resolution|linebreaksbr }}</div>{% endif %}
+{% if letter.notes %}<h3>Особые отметки</h3><div class="prose">{{ letter.notes|linebreaksbr }}</div>{% endif %}</section>
+{% if access_outgoing %}<section class="panel"><div class="section-heading"><h2>Связанные ответы</h2><span class="muted">{{ replies.paginator.count }}</span></div>{% include 'workplace/outgoing_table.html' with letters=replies %}{% include 'workplace/pagination.html' with page=replies %}</section>{% endif %}
+{% endblock %}

@@ -10,5 +10,9 @@
 {% include 'workplace/issues_table.html' with issues=due %}</section>{% endif %}
 {% if access_inspections %}<section class="panel"><div class="section-heading"><h2>Последние проверки</h2><a href="{% url 'workplace:inspections' %}?scope={{ scope }}">Все проверки →</a></div>{% include 'workplace/checks_table.html' with checks=recent %}</section>{% endif %}
 {% if upcoming %}<section class="panel"><div class="section-heading"><div><h2>Предстоящие проверки</h2><p class="muted">Записи с датой начала в будущем.</p></div><a href="{% url 'workplace:inspections' %}?scope={{ scope }}&timing=future">Все предстоящие →</a></div>{% include 'workplace/checks_table.html' with checks=upcoming %}</section>{% endif %}
-{% if not access_objects and not access_inspections and not access_violations %}<div class="empty panel">У учётной записи нет прав на объекты, проверки и нарушения. Попросите администратора назначить необходимые права.</div>{% endif %}
+{% if access_incoming or access_outgoing %}<div class="report-grid">
+{% if access_incoming %}<a class="panel report-card" href="{% url 'workplace:incoming_list' %}?scope={{ scope }}"><span class="eyebrow">Корреспонденция</span><h2>Входящие письма · {{ incoming_count }}</h2><span>Открыть список →</span></a>{% endif %}
+{% if access_outgoing %}<a class="panel report-card" href="{% url 'workplace:outgoing_list' %}?scope={{ scope }}"><span class="eyebrow">Корреспонденция</span><h2>Исходящие письма · {{ outgoing_count }}</h2><span>Открыть список →</span></a>{% endif %}
+</div>{% endif %}
+{% if not access_objects and not access_inspections and not access_violations and not access_incoming and not access_outgoing %}<div class="empty panel">У учётной записи нет прав на рабочие разделы. Попросите администратора назначить необходимые права.</div>{% endif %}
 {% endblock %}

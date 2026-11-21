@@ -270,3 +270,8 @@ class WorkplaceTests(TestCase):
         response = self.client.get(self.url("inspection", self.check.pk))
         self.assertEqual(list(response.context["photos"]), [photo])
         self.assertContains(response, self.url("photo", photo.pk))
+
+    def test_object_without_inspector_is_visible_in_all_records(self):
+        self.grant("view_constructionobject")
+        ConstructionObject.objects.create(name="Без ответственного", district=self.district)
+        self.assertContains(self.client.get(self.url("objects"), {"scope": "all"}), "Без ответственного")

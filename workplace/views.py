@@ -13,7 +13,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods
 
 from core.models import ConstructionObject, Inspector, Organization, Permit
-from correspondence.models import OutgoingLetter
+from correspondence.models import IncomingLetter, OutgoingLetter
 from inspections.act_pdf import INSPECTION_PRINT_FORMS, party_options, protocol_available, render_act, render_protocol
 from inspections.journal_admin import JournalPeriod
 from inspections.journal_pdf import JOURNALS, render_journal
@@ -33,6 +33,8 @@ def context(request, **kwargs):
         "access_photos": can_view(request.user, "photos.photo"),
         "access_permits": can_view(request.user, "core.permit"),
         "access_participants": can_view(request.user, "inspections.inspectionparticipant"),
+        "access_incoming": can_view(request.user, "correspondence.incomingletter"),
+        "access_outgoing": can_view(request.user, "correspondence.outgoingletter"),
         "profile": Inspector.objects.filter(user=request.user).first(),
         "today": timezone.localdate(),
         **kwargs,
@@ -125,6 +127,11 @@ def dashboard(request):
             if data["access_inspections"] else [],
         scope="mine" if profile and request.GET.get("scope", "mine") != "all" else "all",
     )
+    for key, model in (("incoming", IncomingLetter), ("outgoing", OutgoingLetter)):
+        qs = model.objects.all()
+        if data["scope"] == "mine":
+            qs = qs.filter(executor=profile) if profile else qs.none()
+        data[key + "_count"] = qs.count() if data["access_" + key] else None
     return render(request, "workplace/dashboard.html", data)
 
 

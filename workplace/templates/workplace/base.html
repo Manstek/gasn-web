@@ -12,6 +12,8 @@
 {% if access_objects %}<a class="{% if nav == 'objects' %}active{% endif %}" href="{% url 'workplace:objects' %}">Объекты строительства</a>{% endif %}
 {% if access_inspections %}<a class="{% if nav == 'inspections' %}active{% endif %}" href="{% url 'workplace:inspections' %}">Проверки</a>{% endif %}
 {% if access_violations %}<a class="{% if nav == 'violations' %}active{% endif %}" href="{% url 'workplace:violations' %}">Нарушения и сроки</a>{% endif %}
+{% if access_incoming %}<a class="{% if nav == 'incoming' %}active{% endif %}" href="{% url 'workplace:incoming_list' %}">Входящие письма</a>{% endif %}
+{% if access_outgoing %}<a class="{% if nav == 'outgoing' %}active{% endif %}" href="{% url 'workplace:outgoing_list' %}">Исходящие письма</a>{% endif %}
 <a class="{% if nav == 'journals' %}active{% endif %}" href="{% url 'workplace:journals' %}">Журналы и отчёты</a>
 </nav><div class="sidebar-bottom">{% if user.is_staff %}<a href="{% url 'admin:index' %}">Администрирование ↗</a>{% endif %}<span>Учёт объектов и проверок</span></div></aside>
 {% endif %}

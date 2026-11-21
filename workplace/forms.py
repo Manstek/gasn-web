@@ -6,22 +6,33 @@ from core.models import ConstructionObject, District, Inspector, Permit
 from inspections.models import Inspection, InspectionInspector, InspectionParticipant, ParticipantRole, Violation
 
 
-class OrganizationSelect(forms.Select):
-    template_name = "workplace/widgets/organization.html"
+class LookupSelect(forms.Select):
+    template_name = "workplace/widgets/lookup.html"
 
-    def __init__(self, attrs=None):
-        super().__init__({"data-lookup": reverse_lazy("workplace:organization_lookup"), **(attrs or {})})
+    def __init__(self, url_name, placeholder, attrs=None):
+        super().__init__({"data-lookup": reverse_lazy(url_name), **(attrs or {})})
+        self.placeholder = placeholder
+
+    def get_context(self, name, value, attrs):
+        context = super().get_context(name, value, attrs)
+        context["widget"]["placeholder"] = self.placeholder
+        return context
 
     def optgroups(self, name, value, attrs=None):
-        # Не загружаем тысячи организаций в каждый список; выбор идёт через поиск.
+        # Загружаем только выбранную запись, остальные доступны через поиск.
         options = [self.create_option(name, "", "---------", not any(value), 0)]
         try:
             selected = self.choices.queryset.filter(pk__in=[v for v in value if v])
-            options.extend(self.create_option(name, obj.pk, str(obj), True, i + 1)
+            options.extend(self.create_option(name, obj.pk, self.choices.field.label_from_instance(obj), True, i + 1)
                            for i, obj in enumerate(selected))
         except (ValueError, TypeError):
             pass
         return [(None, options, 0)]
+
+
+class OrganizationSelect(LookupSelect):
+    def __init__(self, attrs=None):
+        super().__init__("workplace:organization_lookup", "Поиск по названию или ИНН", attrs)
 
 
 class WorkForm(forms.ModelForm):

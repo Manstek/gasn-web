@@ -2,6 +2,7 @@ document.querySelectorAll('.organization-picker').forEach(picker => {
   const input = picker.querySelector('.organization-search');
   const select = picker.querySelector('select');
   const status = picker.querySelector('.lookup-status');
+  if (!input || select.disabled) return;
   let controller;
   async function search() {
     controller?.abort();
@@ -14,7 +15,7 @@ document.querySelectorAll('.organization-picker').forEach(picker => {
       const response = await fetch(`${select.dataset.lookup}?q=${encodeURIComponent(query)}`, {
         signal: current.signal, headers: {Accept: 'application/json'}
       });
-      if (!response.ok || response.redirected) throw new Error('Недоступен поиск организаций.');
+      if (!response.ok || response.redirected) throw new Error('Поиск недоступен.');
       const {results} = await response.json();
       const selected = select.selectedOptions[0];
       const saved = selected?.value ? new Option(selected.text, selected.value, true, true) : null;
@@ -24,7 +25,7 @@ document.querySelectorAll('.organization-picker').forEach(picker => {
         if (String(row.id) !== saved?.value) select.add(new Option(row.text, row.id));
       }
       if (!saved) select.value = '';
-      status.textContent = results.length ? `Найдено: ${results.length}. Выберите организацию в списке.` : 'Ничего не найдено.';
+      status.textContent = results.length ? `Найдено: ${results.length}. Выберите запись в списке.` : 'Ничего не найдено.';
       select.focus();
     } catch (error) {
       if (error.name !== 'AbortError') status.textContent = 'Не удалось выполнить поиск. Попробуйте ещё раз.';

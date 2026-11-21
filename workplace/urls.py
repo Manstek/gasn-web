@@ -1,7 +1,7 @@
 from django.contrib.auth import views as auth_views
 from django.urls import path
 
-from . import views
+from . import letter_views, views
 
 app_name = "workplace"
 urlpatterns = [
@@ -29,4 +29,14 @@ urlpatterns = [
     path("journals/<slug:key>/", views.journal, name="journal"),
     path("photos/<int:pk>/", views.photo_file, name="photo"),
     path("lookups/organizations/", views.organization_lookup, name="organization_lookup"),
+    path("letters/incoming/", letter_views.incoming_list, name="incoming_list"),
+    path("letters/incoming/new/", letter_views.incoming_create, name="incoming_create"),
+    path("letters/incoming/<int:pk>/", letter_views.incoming_detail, name="incoming"),
+    path("letters/incoming/<int:pk>/edit/", letter_views.incoming_edit, name="incoming_edit"),
+    path("letters/outgoing/", letter_views.outgoing_list, name="outgoing_list"),
+    path("letters/outgoing/new/", letter_views.outgoing_create, name="outgoing_create"),
+    path("letters/outgoing/<int:pk>/", letter_views.outgoing_detail, name="outgoing"),
+    path("letters/outgoing/<int:pk>/edit/", letter_views.outgoing_edit, name="outgoing_edit"),
+    path("lookups/incoming/", letter_views.incoming_lookup, name="incoming_lookup"),
+    path("lookups/objects/", letter_views.object_lookup, name="object_lookup"),
 ]

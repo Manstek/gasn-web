@@ -1,0 +1,28 @@
+{% extends 'workplace/base.html' %}
+{% block content %}
+<div class="page-heading">
+  <div><div class="eyebrow">Корреспонденция</div><h1>{{ title }}</h1>
+    <p class="muted">{% if incoming %}Регистрация, содержание и связанные ответы.{% else %}Адресаты, содержание и связь с входящими письмами.{% endif %}</p>
+  </div>
+  <div class="actions">
+    {% if incoming and perms.correspondence.add_incomingletter %}<a class="button primary" href="{% url 'workplace:incoming_create' %}">+ Входящее письмо</a>{% endif %}
+    {% if not incoming %}<a class="button" href="{% url 'workplace:journal' 'outgoing' %}">Журнал в PDF</a>{% if perms.correspondence.add_outgoingletter %}<a class="button primary" href="{% url 'workplace:outgoing_create' %}">+ Исходящее письмо</a>{% endif %}{% endif %}
+  </div>
+</div>
+{% include 'workplace/filter.html' %}
+{% if incoming and access_outgoing %}<p class="hint">Связанный ответ учитывается по явно выбранному входящему письму. Старые отметки об исполнении сохраняются отдельно.</p>{% endif %}
+<section class="panel table-panel">
+  {% if incoming %}
+  <div class="table-scroll"><table><thead><tr><th>Регистрация / письмо</th><th>Отправитель и содержание</th><th>Исполнитель</th><th>Срок / отметка</th>{% if access_outgoing %}<th>Ответ</th>{% endif %}</tr></thead><tbody>
+    {% for letter in page %}<tr>
+      <td><a class="record-link" href="{% url 'workplace:incoming' letter.pk %}">Вх. № {{ letter.reg_no|default:"—" }}</a><p class="muted">{{ letter.reg_date|date:"d.m.Y"|default:"Без даты регистрации" }}</p>{% if letter.letter_no %}<p>Письмо № {{ letter.letter_no }}{% if letter.letter_date %}<br>от {{ letter.letter_date|date:"d.m.Y" }}{% endif %}</p>{% endif %}</td>
+      <td class="wide"><strong>{{ letter.correspondent|default:"Отправитель не указан"|truncatechars:140 }}</strong><p>{{ letter.summary|truncatechars:220 }}</p></td>
+      <td>{% if letter.executor %}{{ letter.executor.name_with_initials|default:letter.executor.full_name }}{% else %}—{% endif %}<p class="muted">{{ letter.department|default:"" }}</p></td>
+      <td>{{ letter.deadline|date:"d.m.Y"|default:"Срок не указан" }}{% if letter.completion_mark %}<p>{{ letter.completion_mark }}</p>{% endif %}</td>
+      {% if access_outgoing %}<td><span class="badge {% if letter.has_reply %}green{% endif %}">{% if letter.has_reply %}Есть ответ{% else %}Нет связанного ответа{% endif %}</span></td>{% endif %}
+    </tr>{% empty %}<tr><td colspan="5" class="empty">Входящие письма не найдены. Измените поиск или фильтры.</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}{% include 'workplace/outgoing_table.html' with letters=page %}{% endif %}
+  {% include 'workplace/pagination.html' %}
+</section>
+{% endblock %}

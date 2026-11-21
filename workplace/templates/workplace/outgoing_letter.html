@@ -1,0 +1,19 @@
+{% extends 'workplace/base.html' %}
+{% block content %}
+<a class="back" href="{% url 'workplace:outgoing_list' %}">← Исходящие письма</a>
+<div class="page-heading"><div><div class="eyebrow">Корреспонденция · Исходящее</div><h1>Исходящее № {{ letter.number }}</h1><p class="muted">{{ letter.date|date:"d.m.Y"|default:"Дата не указана" }}</p></div>{% if perms.correspondence.change_outgoingletter %}<a class="button" href="{% url 'workplace:outgoing_edit' letter.pk %}">Изменить</a>{% endif %}</div>
+<div class="detail-grid">
+  <section class="panel"><h2>Адресат</h2><div class="prose">{{ letter.addressee|default:"Не указан"|linebreaksbr }}</div>{% if letter.addressee_position %}<p class="muted">{{ letter.addressee_position|linebreaksbr }}</p>{% endif %}
+  {% if letter.second_addressee %}<h3>Второй адресат</h3><div class="prose">{{ letter.second_addressee|linebreaksbr }}</div><p class="muted">{{ letter.second_addressee_position|linebreaksbr }}</p>{% endif %}
+  {% if letter.locality or letter.street or letter.postal_code %}<h3>Почтовый адрес</h3><p>{{ letter.postal_code }} {{ letter.locality }} {{ letter.street_type }} {{ letter.street }}{% if letter.house %}, д. {{ letter.house }}{% endif %}{% if letter.apartment %}, кв. {{ letter.apartment }}{% endif %}</p>{% endif %}</section>
+  <section class="panel"><h2>Связи и исполнитель</h2><dl>
+    <dt>Исполнитель</dt><dd>{{ letter.executor.full_name|default:"—" }}</dd><dt>Отдел</dt><dd>{{ letter.department|default:"—" }}</dd><dt>Район</dt><dd>{{ letter.district|default:letter.district_raw|default:"—" }}</dd>
+    {% if access_incoming %}<dt>Ответ на</dt><dd>{% if letter.reply_to_id %}<a href="{% url 'workplace:incoming' letter.reply_to_id %}">Вх. № {{ letter.reply_to }}</a><br>{{ letter.reply_to.reg_date|date:"d.m.Y"|default:"Без даты регистрации" }}{% else %}Связанное входящее письмо не выбрано.{% endif %}</dd>{% endif %}
+    {% if letter.reply_reference %}<dt>Ссылка из оригинала</dt><dd>{{ letter.reply_reference }}</dd>{% endif %}{% if letter.reply_note %}<dt>Отметка «Ответ на»</dt><dd>{{ letter.reply_note }}</dd>{% endif %}
+    <dt>Объект</dt><dd>{% if letter.object_id %}{% if access_objects %}<a href="{% url 'workplace:object' letter.object_id %}">{{ letter.object.name }}</a>{% else %}{{ letter.object.name }}{% endif %}{% else %}Не привязан{% endif %}</dd>
+  </dl></section>
+</div>
+{% if not letter.reply_to_id and access_incoming %}{% if letter.reply_reference or letter.reply_note %}<p class="notice">В оригинале есть ссылка на входящее письмо, но однозначная связь не установлена. Проверьте реквизиты и выберите входящее письмо при редактировании.</p>{% endif %}{% endif %}
+<section class="panel"><h2>{{ letter.subject|default:"Содержание письма" }}</h2>{% if letter.greeting %}<p>{{ letter.greeting|linebreaksbr }}</p>{% endif %}<div class="prose">{{ letter.text|default:"Текст не заполнен."|linebreaksbr }}</div>
+{% if letter.attachments %}<h3>Приложения</h3><div class="prose">{{ letter.attachments|linebreaksbr }}</div>{% endif %}{% if letter.signed_by %}<h3>Подпись</h3><p>{{ letter.signed_by }}</p>{% endif %}</section>
+{% endblock %}

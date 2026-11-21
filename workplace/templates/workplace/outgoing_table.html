@@ -1,0 +1,8 @@
+<div class="table-scroll"><table><thead><tr><th>Номер / дата</th><th>Адресат и тема</th><th>Исполнитель</th>{% if access_incoming %}<th>Ответ на входящее</th>{% endif %}</tr></thead><tbody>
+{% for letter in letters %}<tr>
+  <td><a class="record-link" href="{% url 'workplace:outgoing' letter.pk %}">Исх. № {{ letter.number }}</a><p class="muted">{{ letter.date|date:"d.m.Y"|default:"Без даты" }}</p></td>
+  <td class="wide"><strong>{{ letter.addressee|default:"Адресат не указан"|truncatechars:140 }}</strong><p>{{ letter.subject|default:letter.text|truncatechars:220 }}</p></td>
+  <td>{% if letter.executor %}{{ letter.executor.name_with_initials|default:letter.executor.full_name }}{% else %}—{% endif %}<p class="muted">{{ letter.department|default:"" }}</p></td>
+  {% if access_incoming %}<td>{% if letter.reply_to_id %}<a href="{% url 'workplace:incoming' letter.reply_to_id %}">Вх. № {{ letter.reply_to }}</a><p class="muted">{{ letter.reply_to.reg_date|date:"d.m.Y"|default:"Без даты" }}</p>{% elif letter.reply_reference or letter.reply_note %}<span class="badge">Связь не установлена</span>{% else %}—{% endif %}</td>{% endif %}
+</tr>{% empty %}<tr><td colspan="4" class="empty">Исходящие письма не найдены.</td></tr>{% endfor %}
+</tbody></table></div>
