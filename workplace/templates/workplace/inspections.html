@@ -1,0 +1,3 @@
+{% extends 'workplace/base.html' %}{% block content %}
+<div class="page-heading"><div><div class="eyebrow">Контрольные мероприятия</div><h1>{{ title }}</h1><p class="muted">Новая проверка создаётся из карточки объекта.</p></div>{% if access_objects and perms.inspections.add_inspection %}<a class="button primary" href="{% url 'workplace:objects' %}">Выбрать объект</a>{% endif %}</div>
+{% include 'workplace/filter.html' %}<section class="panel table-panel">{% include 'workplace/checks_table.html' with checks=page %}{% include 'workplace/pagination.html' %}</section>{% endblock %}

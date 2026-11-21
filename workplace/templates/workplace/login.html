@@ -1,0 +1,4 @@
+{% extends 'workplace/base.html' %}{% block title %}Вход{% endblock %}{% block content %}
+<section class="login panel"><div class="eyebrow">ГАСН · Рабочее место инспектора</div><h1>Вход в систему</h1><p class="muted">Войдите, чтобы работать с объектами, проверками и документами.</p>
+<form method="post">{% csrf_token %}{{ form.non_field_errors }}{% for field in form %}<div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endfor %}<input type="hidden" name="next" value="{{ next }}"><button class="button primary" type="submit">Войти</button></form></section>
+{% endblock %}

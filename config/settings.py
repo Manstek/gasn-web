@@ -34,6 +34,7 @@ INSTALLED_APPS = [
     "inspections",
     "correspondence",
     "photos",
+    "workplace",
 ]
 
 MIDDLEWARE = [
@@ -95,6 +96,10 @@ MEDIA_ROOT = BASE_DIR / "media"
 PHOTO_ROOT = Path(os.environ.get("GASN_PHOTO_ROOT", BASE_DIR / "photo_store"))
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+LOGIN_URL = "workplace:login"
+LOGIN_REDIRECT_URL = "workplace:dashboard"
+LOGOUT_REDIRECT_URL = "workplace:login"
 
 # Папка с распакованным дампом старой базы (gasn_dump.zip) — для скрипта переноса
 LEGACY_DUMP_DIR = Path(os.environ.get("LEGACY_DUMP_DIR", BASE_DIR.parent / "from_vm"))

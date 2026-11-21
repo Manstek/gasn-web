@@ -1,0 +1,409 @@
+from datetime import timedelta
+
+from django.contrib import messages
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
+from django.core.paginator import Paginator
+from django.db import transaction
+from django.db.models import F, Max, Q
+from django.http import FileResponse, Http404, HttpResponse, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.http import require_GET, require_http_methods
+
+from core.models import ConstructionObject, Inspector, Organization, Permit
+from correspondence.models import OutgoingLetter
+from inspections.act_pdf import INSPECTION_PRINT_FORMS, party_options, protocol_available, render_act, render_protocol
+from inspections.journal_admin import JournalPeriod
+from inspections.journal_pdf import JOURNALS, render_journal
+from inspections.models import AdminCase, Inspection, InspectionParticipant, Violation
+from photos.models import Photo
+from photos.storage import photo_path
+
+from .forms import InspectionForm, ObjectForm, ParticipantForm, PermitForm, RecordFilter, ViolationForm
+from .permissions import can_view, require_access
+
+
+def context(request, **kwargs):
+    return {
+        "access_objects": can_view(request.user, "core.constructionobject"),
+        "access_inspections": can_view(request.user, "inspections.inspection"),
+        "access_violations": can_view(request.user, "inspections.violation"),
+        "access_photos": can_view(request.user, "photos.photo"),
+        "access_permits": can_view(request.user, "core.permit"),
+        "access_participants": can_view(request.user, "inspections.inspectionparticipant"),
+        "profile": Inspector.objects.filter(user=request.user).first(),
+        "today": timezone.localdate(),
+        **kwargs,
+    }
+
+
+def filtered(request, queryset, kind, profile, *, default_timing="past"):
+    data = request.GET.copy()
+    data.setdefault("scope", "mine" if profile else "all")
+    data.setdefault("status", "open" if kind == "violations" else "active")
+    if kind == "inspections":
+        data.setdefault("timing", default_timing)
+    if kind == "violations":
+        data.setdefault("archive", "active")
+    form = RecordFilter(data, kind=kind)
+    if not form.is_valid():
+        return queryset.none(), form
+    values = form.cleaned_data
+    if values["scope"] == "mine":
+        if not profile:
+            return queryset.none(), form
+        condition = {
+            "objects": Q(inspector=profile),
+            "inspections": Q(inspectors=profile),
+            "violations": Q(inspection__inspectors=profile),
+        }[kind]
+        queryset = queryset.filter(condition)
+    status = values["status"]
+    if kind == "violations":
+        if values.get("archive") in ("active", "archived"):
+            queryset = queryset.filter(inspection__is_archived=values["archive"] == "archived")
+        if status in ("open", "overdue"):
+            queryset = queryset.filter(fixed_date__isnull=True)
+        if status == "closed":
+            queryset = queryset.filter(fixed_date__isnull=False)
+        if status == "overdue":
+            queryset = queryset.filter(deadline__lt=timezone.localdate())
+    elif status in ("active", "archived"):
+        queryset = queryset.filter(is_archived=status == "archived")
+    prefix = {"objects": "", "inspections": "object__", "violations": "inspection__object__"}[kind]
+    if values.get("district"):
+        district_field = {"objects": "district", "inspections": "district", "violations": "inspection__district"}[kind]
+        queryset = queryset.filter(**{district_field: values["district"]})
+    if values.get("q"):
+        query = values["q"]
+        condition = (Q(**{prefix + "name__icontains": query}) | Q(**{prefix + "address__icontains": query})
+                     | Q(**{prefix + "case_number__icontains": query}))
+        if kind == "objects":
+            condition |= Q(cadastral_number__icontains=query)
+        elif kind == "inspections":
+            condition |= Q(erknm_code__icontains=query) | Q(result__icontains=query)
+            if query.isdigit() and len(query) < 10:
+                condition |= Q(number=int(query))
+        else:
+            condition |= Q(text__icontains=query)
+        queryset = queryset.filter(condition)
+    if values.get("start"):
+        queryset = queryset.filter(date_start__date__gte=values["start"])
+    if values.get("end"):
+        queryset = queryset.filter(date_start__date__lte=values["end"])
+    if values.get("timing") == "past":
+        queryset = queryset.filter(date_start__lte=timezone.now())
+    elif values.get("timing") == "future":
+        queryset = queryset.filter(date_start__gt=timezone.now()).order_by("date_start", "pk")
+    return queryset, form
+
+
+def inspection_queryset():
+    return Inspection.objects.select_related("object", "district").prefetch_related("inspectors").order_by(
+        F("date_start").desc(nulls_last=True), "-pk")
+
+
+@login_required
+@require_GET
+def dashboard(request):
+    data = context(request, nav="dashboard", today=timezone.localdate())
+    profile = data["profile"]
+    objects, _ = filtered(request, ConstructionObject.objects.all(), "objects", profile)
+    checks, _ = filtered(request, inspection_queryset(), "inspections", profile, default_timing="all")
+    issues, _ = filtered(request, Violation.objects.select_related("inspection__object"), "violations", profile)
+    today = data["today"]
+    data.update(
+        object_count=objects.count() if data["access_objects"] else None,
+        inspection_count=checks.count() if data["access_inspections"] else None,
+        overdue_count=issues.filter(deadline__lt=today, fixed_date__isnull=True).count() if data["access_violations"] else None,
+        due=issues.filter(fixed_date__isnull=True, deadline__lte=today + timedelta(days=7)).order_by("deadline", "pk")[:10]
+            if data["access_violations"] else [],
+        recent=checks.filter(date_start__lte=timezone.now())[:6] if data["access_inspections"] else [],
+        upcoming=checks.filter(date_start__gt=timezone.now()).order_by("date_start", "pk")[:4]
+            if data["access_inspections"] else [],
+        scope="mine" if profile and request.GET.get("scope", "mine") != "all" else "all",
+    )
+    return render(request, "workplace/dashboard.html", data)
+
+
+@require_access("core.constructionobject")
+@require_GET
+def objects(request):
+    data = context(request, nav="objects")
+    qs = ConstructionObject.objects.select_related("district", "inspector", "developer").order_by(
+        F("case_started").desc(nulls_last=True), "-pk")
+    qs, form = filtered(request, qs, "objects", data["profile"])
+    data.update(page=Paginator(qs, 25).get_page(request.GET.get("page")), filter=form, title="Объекты строительства")
+    return render(request, "workplace/objects.html", data)
+
+
+@require_access("core.constructionobject")
+@require_GET
+def object_detail(request, pk):
+    obj = get_object_or_404(ConstructionObject.objects.select_related(
+        "district", "inspector", "department", "kind", "developer", "customer", "contractor", "designer"
+    ).prefetch_related("permits", "expertises"), pk=pk)
+    data = context(request, nav="objects", obj=obj)
+    data["checks"] = (Paginator(inspection_queryset().filter(object=obj), 15).get_page(request.GET.get("page"))
+                      if data["access_inspections"] else [])
+    data["photos"] = Photo.objects.filter(links__object=obj).distinct().order_by("pk") if data["access_photos"] else []
+    return render(request, "workplace/object.html", data)
+
+
+def save_related(request, form_class, instance, title, cancel_url, nav, initial=None):
+    form = form_class(request.POST if request.method == "POST" else None, instance=instance, initial=initial)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Сведения сохранены.")
+        return redirect(cancel_url)
+    return render(request, "workplace/form.html", context(
+        request, nav=nav, form=form, title=title, cancel_url=cancel_url))
+
+
+@require_access("core.constructionobject", "core.permit", action="core.add_permit")
+@require_http_methods(["GET", "POST"])
+def permit_create(request, pk):
+    obj = get_object_or_404(ConstructionObject, pk=pk)
+    seq = (obj.permits.aggregate(value=Max("seq"))["value"] or 0) + 1
+    return save_related(request, PermitForm, Permit(object=obj), "Разрешение на строительство",
+                        reverse("workplace:object", args=[pk]), "objects", initial={"seq": seq})
+
+
+@require_access("core.constructionobject", "core.permit", action="core.change_permit")
+@require_http_methods(["GET", "POST"])
+def permit_edit(request, pk):
+    permit = get_object_or_404(Permit, pk=pk)
+    return save_related(request, PermitForm, permit, "Изменить разрешение",
+                        reverse("workplace:object", args=[permit.object_id]), "objects")
+
+
+def save_object(request, obj=None):
+    profile = Inspector.objects.filter(user=request.user).first()
+    form = ObjectForm(request.POST if request.method == "POST" else None, instance=obj,
+                      initial={"inspector": profile} if obj is None else None)
+    if request.method == "POST" and form.is_valid():
+        obj = form.save()
+        messages.success(request, "Объект сохранён.")
+        return redirect("workplace:object", pk=obj.pk)
+    return render(request, "workplace/form.html", context(
+        request, nav="objects", form=form, title="Изменить объект" if obj else "Новый объект",
+        cancel_url=reverse("workplace:object", args=[obj.pk]) if obj else reverse("workplace:objects")))
+
+
+@require_access("core.constructionobject", action="core.add_constructionobject")
+@require_http_methods(["GET", "POST"])
+def object_create(request):
+    return save_object(request)
+
+
+@require_access("core.constructionobject", action="core.change_constructionobject")
+@require_http_methods(["GET", "POST"])
+def object_edit(request, pk):
+    return save_object(request, get_object_or_404(ConstructionObject, pk=pk))
+
+
+@require_access("inspections.inspection")
+@require_GET
+def inspections(request):
+    data = context(request, nav="inspections", title="Проверки")
+    qs, form = filtered(request, inspection_queryset(), "inspections", data["profile"])
+    data.update(page=Paginator(qs, 25).get_page(request.GET.get("page")), filter=form)
+    return render(request, "workplace/inspections.html", data)
+
+
+@require_access("inspections.inspection")
+@require_GET
+def inspection_detail(request, pk):
+    check = get_object_or_404(inspection_queryset().prefetch_related("participants__organization"), pk=pk)
+    data = context(request, nav="inspections", check=check)
+    issues = list(check.violations.order_by("seq_no", "pk")) if data["access_violations"] else []
+    data["issues"] = issues
+    data["print_forms"] = [
+        (label, [(party.label, reverse("workplace:act_pdf", args=[pk, variant, party.key]))
+                 for party in party_options(check, issues, variant)])
+        for variant, label in INSPECTION_PRINT_FORMS.items()
+    ] if data["access_violations"] else []
+    data["has_protocol"] = protocol_available(check)
+    data["photos"] = Photo.objects.filter(
+        Q(links__inspection=check) | Q(links__violation__inspection=check)
+    ).distinct().order_by("pk") if data["access_photos"] else []
+    return render(request, "workplace/inspection.html", data)
+
+
+@require_access("inspections.inspection", "inspections.inspectionparticipant", action="inspections.add_inspectionparticipant")
+@require_http_methods(["GET", "POST"])
+def participant_create(request, pk):
+    check = get_object_or_404(Inspection, pk=pk)
+    return save_related(request, ParticipantForm, InspectionParticipant(inspection=check), "Участник проверки",
+                        reverse("workplace:inspection", args=[pk]), "inspections")
+
+
+@require_access("inspections.inspection", "inspections.inspectionparticipant", action="inspections.change_inspectionparticipant")
+@require_http_methods(["GET", "POST"])
+def participant_edit(request, pk):
+    participant = get_object_or_404(InspectionParticipant, pk=pk)
+    return save_related(request, ParticipantForm, participant, "Изменить участника проверки",
+                        reverse("workplace:inspection", args=[participant.inspection_id]), "inspections")
+
+
+def save_inspection(request, check, creating=False):
+    profile = Inspector.objects.filter(user=request.user).first()
+    initial = {}
+    if creating:
+        initial = {"date_start": timezone.localtime(), "act_date": timezone.localtime(),
+                   "inspectors": [profile.pk] if profile else ([check.object.inspector_id] if check.object.inspector_id else [])}
+    form = InspectionForm(request.POST if request.method == "POST" else None, instance=check, initial=initial)
+    if request.method == "POST" and form.is_valid():
+        with transaction.atomic():
+            check = form.save()
+            form.save_inspectors()
+        messages.success(request, "Проверка сохранена.")
+        return redirect("workplace:inspection", pk=check.pk)
+    cancel_url = (reverse("workplace:object", args=[check.object_id]) if creating
+                  else reverse("workplace:inspection", args=[check.pk]))
+    return render(request, "workplace/form.html", context(
+        request, nav="inspections", form=form, title="Новая проверка" if creating else "Изменить проверку",
+        subtitle=check.object.name if check.object_id else "Проверка без привязанного объекта", cancel_url=cancel_url))
+
+
+@require_access("core.constructionobject", "inspections.inspection", action="inspections.add_inspection")
+@require_http_methods(["GET", "POST"])
+def inspection_create(request, pk):
+    obj = get_object_or_404(ConstructionObject, pk=pk)
+    return save_inspection(request, Inspection(object=obj, district=obj.district), creating=True)
+
+
+@require_access("inspections.inspection", action="inspections.change_inspection")
+@require_http_methods(["GET", "POST"])
+def inspection_edit(request, pk):
+    return save_inspection(request, get_object_or_404(Inspection.objects.select_related("object"), pk=pk))
+
+
+@require_access("inspections.violation")
+@require_GET
+def violations(request):
+    data = context(request, nav="violations", title="Нарушения и сроки", today=timezone.localdate())
+    qs = Violation.objects.select_related("inspection__object").order_by("deadline", "pk")
+    qs, form = filtered(request, qs, "violations", data["profile"])
+    data.update(page=Paginator(qs, 25).get_page(request.GET.get("page")), filter=form)
+    return render(request, "workplace/violations.html", data)
+
+
+def save_violation(request, issue, creating=False):
+    initial = {}
+    if creating:
+        initial["seq_no"] = (issue.inspection.violations.aggregate(value=Max("seq_no"))["value"] or 0) + 1
+    form = ViolationForm(request.POST if request.method == "POST" else None, instance=issue, initial=initial)
+    if request.method == "POST" and form.is_valid():
+        issue = form.save()
+        messages.success(request, "Нарушение сохранено.")
+        return redirect("workplace:inspection", pk=issue.inspection_id)
+    data = context(request, nav="violations", form=form,
+                   title="Новое нарушение" if creating else "Изменить нарушение",
+                   cancel_url=reverse("workplace:inspection", args=[issue.inspection_id]))
+    if issue.pk and data["access_photos"]:
+        data["photos"] = Photo.objects.filter(links__violation=issue).order_by("pk")
+    return render(request, "workplace/form.html", data)
+
+
+@require_access("inspections.inspection", "inspections.violation", action="inspections.add_violation")
+@require_http_methods(["GET", "POST"])
+def violation_create(request, pk):
+    check = get_object_or_404(Inspection, pk=pk)
+    return save_violation(request, Violation(inspection=check), creating=True)
+
+
+@require_access("inspections.inspection", "inspections.violation", action="inspections.change_violation")
+@require_http_methods(["GET", "POST"])
+def violation_edit(request, pk):
+    return save_violation(request, get_object_or_404(Violation.objects.select_related("inspection"), pk=pk))
+
+
+def pdf_response(data, filename):
+    response = HttpResponse(data, content_type="application/pdf")
+    response["Content-Disposition"] = f'inline; filename="{filename}"'
+    return response
+
+
+@require_access("inspections.inspection", "inspections.violation")
+@require_GET
+def act_pdf(request, pk, variant, party_key):
+    if variant not in INSPECTION_PRINT_FORMS:
+        raise Http404
+    check = get_object_or_404(Inspection.objects.select_related("object"), pk=pk)
+    issues = list(check.violations.select_related("requirement", "normative_doc").order_by("seq_no", "pk"))
+    party = next((party for party in party_options(check, issues, variant) if party.key == party_key), None)
+    if party is None:
+        raise Http404
+    return pdf_response(render_act(check, party, issues, variant), f"inspection-{pk}-{variant}-{party.key}.pdf")
+
+
+@require_access("inspections.inspection")
+@require_GET
+def protocol_pdf(request, pk):
+    check = get_object_or_404(Inspection, pk=pk)
+    if not protocol_available(check):
+        raise Http404
+    return pdf_response(render_protocol(check), f"inspection-{pk}-protocol.pdf")
+
+
+JOURNAL_ACCESS = {
+    "objects": (ConstructionObject, ("core.constructionobject",)),
+    "inspections": (Inspection, ("inspections.inspection", "inspections.admincase")),
+    "completion-notices": (Inspection, ("inspections.inspection",)),
+    "outgoing": (OutgoingLetter, ("correspondence.outgoingletter",)),
+    "resolutions": (AdminCase, ("inspections.admincase",)),
+}
+
+
+@login_required
+@require_GET
+def journals(request):
+    available = [(key, JOURNALS[key][0]) for key, (_, models) in JOURNAL_ACCESS.items()
+                 if all(can_view(request.user, model) for model in models)]
+    return render(request, "workplace/journals.html", context(request, nav="journals", journals=available))
+
+
+@login_required
+@require_GET
+def journal(request, key):
+    if key not in JOURNAL_ACCESS:
+        raise Http404
+    model, required = JOURNAL_ACCESS[key]
+    if not all(can_view(request.user, name) for name in required):
+        raise PermissionDenied
+    form = JournalPeriod(request.GET if request.GET else None)
+    if form.is_valid():
+        start, end = form.cleaned_data["start"], form.cleaned_data["end"]
+        rows = JOURNALS[key][3](model.objects.all(), start, end)
+        return pdf_response(render_journal(key, start, end, rows), f"{key}-{start}-{end}.pdf")
+    return render(request, "workplace/journal.html", context(
+        request, nav="journals", form=form, title=JOURNALS[key][0]))
+
+
+@require_access("photos.photo")
+@require_GET
+def photo_file(request, pk):
+    photo = get_object_or_404(Photo, pk=pk)
+    try:
+        handle = photo_path(photo.sha256, photo.format).open("rb")
+    except (OSError, ValueError) as exc:
+        raise Http404 from exc
+    response = FileResponse(handle, content_type="image/jpeg" if photo.format == Photo.Format.JPEG else "image/bmp")
+    response["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
+@login_required
+@require_GET
+def organization_lookup(request):
+    if not (can_view(request.user, "core.constructionobject") or can_view(request.user, "inspections.inspection")):
+        raise PermissionDenied
+    query = request.GET.get("q", "").strip()[:200]
+    rows = Organization.objects.none()
+    if len(query) >= 2:
+        rows = Organization.objects.filter(Q(short_name__icontains=query) | Q(inn__icontains=query)).order_by("short_name", "pk")[:20]
+    return JsonResponse({"results": [{"id": row.pk, "text": f"{row.short_name}" + (f" · ИНН {row.inn}" if row.inn else "")}
+                                     for row in rows]})

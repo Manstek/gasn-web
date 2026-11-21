@@ -1,0 +1,1 @@
+{% if photos %}<section class="panel"><h2>Фотографии</h2><div class="photos">{% for photo in photos %}<a href="{% url 'workplace:photo' photo.pk %}" target="_blank" rel="noopener"><img src="{% url 'workplace:photo' photo.pk %}" loading="lazy" alt="Фотография {{ forloop.counter }}"><span>Открыть фотографию {{ forloop.counter }}</span></a>{% endfor %}</div></section>{% endif %}

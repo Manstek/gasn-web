@@ -1,0 +1,21 @@
+{% load static %}<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ title|default:"Рабочее место" }}{% endblock %} · ГАСН</title>
+<link rel="stylesheet" href="{% static 'workplace/workplace.css' %}">
+<link rel="icon" href="{% static 'workplace/favicon.svg' %}" type="image/svg+xml">
+<script src="{% static 'workplace/workplace.js' %}" defer></script></head>
+<body>
+{% if user.is_authenticated %}
+<aside class="sidebar"><a class="brand" href="{% url 'workplace:dashboard' %}">ГАСН<span>Строительный надзор</span></a>
+<nav aria-label="Основное меню">
+<a class="{% if nav == 'dashboard' %}active{% endif %}" href="{% url 'workplace:dashboard' %}">Рабочий стол</a>
+{% if access_objects %}<a class="{% if nav == 'objects' %}active{% endif %}" href="{% url 'workplace:objects' %}">Объекты строительства</a>{% endif %}
+{% if access_inspections %}<a class="{% if nav == 'inspections' %}active{% endif %}" href="{% url 'workplace:inspections' %}">Проверки</a>{% endif %}
+{% if access_violations %}<a class="{% if nav == 'violations' %}active{% endif %}" href="{% url 'workplace:violations' %}">Нарушения и сроки</a>{% endif %}
+<a class="{% if nav == 'journals' %}active{% endif %}" href="{% url 'workplace:journals' %}">Журналы и отчёты</a>
+</nav><div class="sidebar-bottom">{% if user.is_staff %}<a href="{% url 'admin:index' %}">Администрирование ↗</a>{% endif %}<span>Учёт объектов и проверок</span></div></aside>
+{% endif %}
+<div class="shell {% if not user.is_authenticated %}guest{% endif %}">
+<header class="topbar"><span>Государственный строительный надзор</span>{% if user.is_authenticated %}<div class="account"><span>{{ profile.full_name|default:user.get_full_name|default:user.username }}</span><form method="post" action="{% url 'workplace:logout' %}">{% csrf_token %}<button class="text-button">Выйти</button></form></div>{% endif %}</header>
+<main id="main">{% for message in messages %}<div class="notice" role="status">{{ message }}</div>{% endfor %}{% block content %}{% endblock %}</main>
+</div></body></html>
