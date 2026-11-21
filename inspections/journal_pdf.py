@@ -5,6 +5,7 @@ import re
 from xml.sax.saxutils import escape
 
 from django.utils import timezone
+from django.db.models import Q
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
@@ -42,23 +43,60 @@ def resolution_rows(queryset, start, end):
     ))
     for case in cases:
         # Основная2 сравнивала дату проверки самого дела, включая дела без связанного акта.
-        raw_date = legacy(case, "ДатаПроверки")
-        try:
-            checked = date.fromisoformat(raw_date[:10]) if raw_date else None
-        except ValueError:
-            continue
-        if not raw_date and not case.legacy_source and case.inspection and case.inspection.date_start:
-            checked = timezone.localtime(case.inspection.date_start).date()
-        if not checked or checked < date(2020, 12, 1):
+        if not case_in_source_period(case):
             continue
         yield (case.resolution_no, format_date(case.resolution_date), legacy(case, "ВходПисьмо"),
                case.legal_entity or legacy(case, "ДолжЛицо"),
                legacy(case, "Исполнит") or (case.inspector.short_name if case.inspector else ""))
 
 
-def inspection_rows(queryset, start, end):
+def case_in_source_period(case):
+    raw = legacy(case, "ДатаПроверки")
+    try:
+        checked = date.fromisoformat(raw[:10]) if raw else None
+    except ValueError:
+        return False
+    if not raw and not case.legacy_source and case.inspection and case.inspection.date_start:
+        checked = timezone.localtime(case.inspection.date_start).date()
+    return checked is not None and checked >= date(2020, 12, 1)
+
+
+def conclusion_rows(queryset, start, end):
+    records = queryset.filter(conclusion_date__range=(start, end)).exclude(conclusion_number="").select_related(
+        "developer", "inspector").order_by("conclusion_date", "conclusion_number", "pk")
+    for obj in records.iterator(chunk_size=250):
+        yield (obj.conclusion_number, format_date(obj.conclusion_date), obj.name, obj.address,
+               (obj.developer.full_name or obj.developer.short_name) if obj.developer else "",
+               obj.inspector.short_name or obj.inspector.full_name if obj.inspector else "", obj.case_number)
+
+
+def unpaid_fine_rows(queryset, start, end):
+    records = queryset.filter(resolution_date__range=(start, end), paid_date__isnull=True, fine__gt=0).filter(
+        Q(punishment="fine") | Q(punishment_raw__icontains="штраф")
+    ).select_related("inspection__object", "inspector").order_by("resolution_date", "pk")
+    index = 0
+    for case in records.iterator(chunk_size=250):
+        if not case_in_source_period(case):
+            continue
+        index += 1
+        obj = case.inspection.object if case.inspection else None
+        yield (str(index), obj.case_number if obj else "", format_date(case.resolution_date),
+               legacy(case, "Исполнит") or (case.inspector.full_name if case.inspector else ""),
+               case.legal_entity, str(case.fine))
+
+
+def unarchived_rows(queryset, start, end):
+    records = queryset.filter(conclusion_date__range=(max(start, date(2017, 1, 2)), end), archive_note="").select_related(
+        "inspector").order_by("inspector__full_name", "conclusion_date", "pk")
+    for index, obj in enumerate(records.iterator(chunk_size=250), 1):
+        yield (str(index), obj.inspector.full_name if obj.inspector else "", obj.name, obj.case_number,
+               obj.conclusion_number, format_date(obj.conclusion_date),
+               str(obj.legacy_code) if obj.legacy_code is not None else "", obj.notes)
+
+
+def inspection_rows(queryset, start, end, *, object_inspector=False):
     records = (queryset.filter(date_start__date__range=(start, end)).exclude(result="")
-        .select_related("object", *("object__" + party.organization_field for party in PARTIES))
+        .select_related("object", "object__inspector", *("object__" + party.organization_field for party in PARTIES))
         .prefetch_related("participants__organization", "inspector_links__inspector", "admin_cases")
         .order_by("date_start", "pk"))
     index = 0
@@ -69,6 +107,8 @@ def inspection_rows(queryset, start, end):
         obj = act.object
         officials = lines(*(row.inspector.name_with_initials or row.inspector.full_name
                            for row in act.inspector_links.all()))
+        if object_inspector:
+            officials = obj.inspector.full_name if obj and obj.inspector else ""
         participants = {row.seq: row for row in act.participants.all()}
         organizations, numbers, orders = [], [], []
         for party in PARTIES:
@@ -183,6 +223,20 @@ JOURNALS = {
 }
 
 
+JOURNALS.update({
+    "inspections-by-inspector": ("Журнал проверок по исполнителю", *JOURNALS["inspections"][1:3],
+                                 lambda qs, start, end: inspection_rows(qs, start, end, object_inspector=True)),
+    "conclusions": ("Журнал заключений", ("№ заключения", "Дата", "Объект", "Адрес", "Застройщик", "Исполнитель", "№ дела"),
+                    (10, 9, 27, 20, 17, 10, 7), conclusion_rows),
+    "unpaid-fines": ("Журнал неоплаченных штрафов", ("№", "№ дела объекта", "Дата постановления", "Исполнитель", "Юридическое лицо", "Штраф, ₽"),
+                     (4, 12, 12, 17, 42, 13), unpaid_fine_rows),
+    "unarchived-inspector": ("Несданные дела в архив по исполнителю", ("№", "Инспектор", "Объект", "№ дела", "№ заключения", "Дата заключения", "Код объекта"),
+                             (4, 16, 38, 12, 10, 12, 8), lambda qs, start, end: (row[:-1] for row in unarchived_rows(qs, start, end))),
+    "unarchived": ("Несданные дела в архив — инспекция", ("№", "Инспектор", "Объект", "№ дела", "№ заключения", "Дата заключения", "Код объекта", "Примечание"),
+                    (4, 14, 28, 10, 10, 10, 8, 16), unarchived_rows),
+})
+
+
 class JournalTable(LongTable):
     def split(self, availWidth, availHeight):
         parts = super().split(availWidth, availHeight)
@@ -192,7 +246,7 @@ class JournalTable(LongTable):
         return parts
 
 
-def render_journal(key, start, end, rows):
+def render_journal(key, start, end, rows, *, subtitle=""):
     register_fonts()
     title, labels, widths, _ = JOURNALS[key]
     output = BytesIO()
@@ -210,6 +264,8 @@ def render_journal(key, start, end, rows):
         paragraph(title, name), Spacer(1, 5),
         paragraph(f"Черновик для сверки · {format_date(start)} – {format_date(end)}"), Spacer(1, 10),
     ]
+    if subtitle:
+        story.extend([paragraph(subtitle), Spacer(1, 8)])
     records = [[paragraph(label, heading) for label in labels]]
     records.extend([paragraph(value) for value in row] for row in rows)
     if len(records) > 1:

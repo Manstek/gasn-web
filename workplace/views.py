@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import date, timedelta
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -15,7 +15,6 @@ from django.views.decorators.http import require_GET, require_http_methods
 from core.models import ConstructionObject, Inspector, Organization, Permit
 from correspondence.models import IncomingLetter, OutgoingLetter
 from inspections.act_pdf import INSPECTION_PRINT_FORMS, party_options, protocol_available, render_act, render_protocol
-from inspections.journal_admin import JournalPeriod
 from inspections.journal_pdf import JOURNALS, render_journal
 from inspections.models import AdminCase, Inspection, InspectionParticipant, PreventiveMeasure, Violation
 from photos.models import Photo
@@ -23,6 +22,8 @@ from photos.storage import photo_path
 
 from .forms import InspectionForm, ObjectForm, ParticipantForm, PermitForm, RecordFilter, ViolationForm
 from .permissions import can_view, require_access
+from .report_forms import REPORT_NOTES, WorkJournalPeriod
+from .object_forms import OBJECT_DETAIL_GROUPS
 
 
 def context(request, **kwargs):
@@ -37,6 +38,9 @@ def context(request, **kwargs):
         "access_outgoing": can_view(request.user, "correspondence.outgoingletter"),
         "access_preventive": can_view(request.user, "inspections.preventivemeasure"),
         "access_cases": can_view(request.user, "inspections.admincase"),
+        "access_expertises": can_view(request.user, "core.expertise"),
+        "access_templates": can_view(request.user, "correspondence.lettertemplate"),
+        "access_logs": any(can_view(request.user, "inspections." + name) for name in ("notice", "suspension", "refusal")),
         "profile": Inspector.objects.filter(user=request.user).first(),
         "today": timezone.localdate(),
         **kwargs,
@@ -154,12 +158,23 @@ def objects(request):
 @require_GET
 def object_detail(request, pk):
     obj = get_object_or_404(ConstructionObject.objects.select_related(
-        "district", "inspector", "department", "kind", "developer", "customer", "contractor", "designer"
+        "district", "inspector", "department", "kind", "developer", "customer", "contractor", "contractor2", "contractor3", "designer"
     ).prefetch_related("permits", "expertises"), pk=pk)
     data = context(request, nav="objects", obj=obj)
+    def display(value):
+        if isinstance(value, bool):
+            return "Да" if value else "Нет"
+        if isinstance(value, date):
+            return value.strftime("%d.%m.%Y")
+        return str(value) if value is not None and value != "" else "—"
+    data["details_groups"] = [(title, [(obj._meta.get_field(name).verbose_name, display(getattr(obj, name)))
+                                       for name in fields]) for title, fields in OBJECT_DETAIL_GROUPS]
     data["checks"] = (Paginator(inspection_queryset().filter(object=obj), 15).get_page(request.GET.get("page"))
                       if data["access_inspections"] else [])
     data["photos"] = Photo.objects.filter(links__object=obj).distinct().order_by("pk") if data["access_photos"] else []
+    from .log_views import LOGS
+    data["object_logs"] = [(key, spec[0], request.user.has_perm("inspections.add_" + spec[1]._meta.model_name))
+                           for key, spec in LOGS.items() if can_view(request.user, "inspections." + spec[1]._meta.model_name)]
     return render(request, "workplace/object.html", data)
 
 
@@ -366,6 +381,11 @@ JOURNAL_ACCESS = {
     "completion-notices": (Inspection, ("inspections.inspection",)),
     "outgoing": (OutgoingLetter, ("correspondence.outgoingletter",)),
     "resolutions": (AdminCase, ("inspections.admincase",)),
+    "inspections-by-inspector": (Inspection, ("inspections.inspection", "inspections.admincase")),
+    "conclusions": (ConstructionObject, ("core.constructionobject",)),
+    "unpaid-fines": (AdminCase, ("inspections.admincase",)),
+    "unarchived-inspector": (ConstructionObject, ("core.constructionobject",)),
+    "unarchived": (ConstructionObject, ("core.constructionobject",)),
 }
 
 
@@ -374,7 +394,9 @@ JOURNAL_ACCESS = {
 def journals(request):
     available = [(key, JOURNALS[key][0]) for key, (_, models) in JOURNAL_ACCESS.items()
                  if all(can_view(request.user, model) for model in models)]
-    return render(request, "workplace/journals.html", context(request, nav="journals", journals=available))
+    from .log_views import LOGS
+    logs = [(key, spec[0]) for key, spec in LOGS.items() if can_view(request.user, "inspections." + spec[1]._meta.model_name)]
+    return render(request, "workplace/journals.html", context(request, nav="journals", journals=available, logs=logs))
 
 
 @login_required
@@ -385,13 +407,20 @@ def journal(request, key):
     model, required = JOURNAL_ACCESS[key]
     if not all(can_view(request.user, name) for name in required):
         raise PermissionDenied
-    form = JournalPeriod(request.GET if request.GET else None)
+    form = WorkJournalPeriod(request.GET if request.GET else None, key=key)
     if form.is_valid():
         start, end = form.cleaned_data["start"], form.cleaned_data["end"]
-        rows = JOURNALS[key][3](model.objects.all(), start, end)
-        return pdf_response(render_journal(key, start, end, rows), f"{key}-{start}-{end}.pdf")
+        qs = model.objects.all()
+        inspector = form.cleaned_data.get("inspector")
+        if inspector:
+            qs = qs.filter(inspector_links__inspector=inspector, inspector_links__seq=1) if model is Inspection else qs.filter(inspector=inspector)
+        rows = JOURNALS[key][3](qs, start, end)
+        subtitle = REPORT_NOTES.get(key, "")
+        if inspector:
+            subtitle = inspector.full_name + ". " + subtitle
+        return pdf_response(render_journal(key, start, end, rows, subtitle=subtitle), f"{key}-{start}-{end}.pdf")
     return render(request, "workplace/journal.html", context(
-        request, nav="journals", form=form, title=JOURNALS[key][0]))
+        request, nav="journals", form=form, title=JOURNALS[key][0], report_note=REPORT_NOTES.get(key)))
 
 
 @require_access("photos.photo")

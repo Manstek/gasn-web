@@ -1,4 +1,5 @@
 from django.contrib import messages
+from django.core.exceptions import ValidationError
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db.models import Exists, F, OuterRef, Q
@@ -9,7 +10,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods
 
 from core.models import ConstructionObject
-from correspondence.models import IncomingLetter, OutgoingLetter
+from correspondence.models import IncomingLetter, LetterTemplate, OutgoingLetter
 
 from .letter_forms import IncomingForm, LetterFilter, OutgoingForm, incoming_label
 from .permissions import can_view, require_access
@@ -117,11 +118,32 @@ def save_letter(request, incoming, instance=None):
         letter = get_object_or_404(IncomingLetter, pk=reply_pk)
         initial.update(reply_to=letter, addressee=letter.correspondent, executor=data["profile"] or letter.executor,
                        department=letter.department, district=letter.district)
+    if creating and not incoming and request.GET.get("template"):
+        if not data["access_templates"]:
+            raise PermissionDenied
+        from .registry_views import query_record
+        template = query_record(LetterTemplate, request.GET["template"])
+        initial.update(letter_template=template, **{name: getattr(template, name) for name in ("greeting", "text", "attachments")})
     kwargs = {} if incoming else {"user": request.user}
     form = form_class(request.POST if request.method == "POST" else None, instance=instance, initial=initial, **kwargs)
     detail = "workplace:incoming" if incoming else "workplace:outgoing"
     listing = "workplace:incoming_list" if incoming else "workplace:outgoing_list"
-    if request.method == "POST" and form.is_valid():
+    applying = request.method == "POST" and request.POST.get("action") == "apply_template" and not incoming
+    if applying:
+        if not data["access_templates"]:
+            raise PermissionDenied
+        try:
+            template = form.fields["letter_template"].clean(request.POST.get("letter_template"))
+            if template is None:
+                raise ValidationError("Выберите шаблон письма.")
+        except ValidationError as exc:
+            form.add_error("letter_template", exc)
+        else:
+            posted = {name: request.POST.get(name, "") for name, field in form.fields.items() if not field.disabled}
+            posted.update({name: getattr(template, name) for name in ("greeting", "text", "attachments")})
+            form = form_class(instance=instance, initial={**initial, **posted}, **kwargs)
+            messages.info(request, "Шаблон подставлен в форму. Проверьте текст и сохраните письмо.")
+    if request.method == "POST" and not applying and form.is_valid():
         instance = form.save()
         messages.success(request, "Письмо сохранено.")
         return redirect(detail, pk=instance.pk)

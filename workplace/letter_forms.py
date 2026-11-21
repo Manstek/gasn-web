@@ -1,7 +1,7 @@
 from django import forms
 
 from core.models import Department, District, Inspector
-from correspondence.models import IncomingLetter, OutgoingLetter
+from correspondence.models import IncomingLetter, LetterTemplate, OutgoingLetter
 
 from .forms import LookupSelect, WorkForm
 from .permissions import can_view
@@ -26,6 +26,8 @@ class IncomingForm(WorkForm):
 
 
 class OutgoingForm(WorkForm):
+    letter_template = forms.ModelChoiceField(label="Шаблон письма", queryset=LetterTemplate.objects.order_by("code"), required=False,
+        help_text="Подстановка заменит обращение, текст и приложения в форме. Письмо сохраняется отдельной кнопкой.")
     reply_to = IncomingChoice(
         queryset=IncomingLetter.objects.all(), label="Ответ на входящее письмо", required=False,
         widget=LookupSelect("workplace:incoming_lookup", "Номер, отправитель или содержание входящего"))
@@ -41,6 +43,10 @@ class OutgoingForm(WorkForm):
 
     def __init__(self, *args, user, **kwargs):
         super().__init__(*args, **kwargs)
+        if not can_view(user, "correspondence.lettertemplate"):
+            del self.fields["letter_template"]
+        else:
+            self.order_fields(["letter_template", *self.Meta.fields])
         for name, model in (("reply_to", "correspondence.incomingletter"), ("object", "core.constructionobject")):
             if not can_view(user, model):
                 self.fields[name].disabled = True

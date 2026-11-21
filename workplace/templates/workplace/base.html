@@ -16,6 +16,7 @@
 {% if access_outgoing %}<a class="{% if nav == 'outgoing' %}active{% endif %}" href="{% url 'workplace:outgoing_list' %}">Исходящие письма</a>{% endif %}
 {% if access_preventive %}<a class="{% if nav == 'preventive' %}active{% endif %}" href="{% url 'workplace:preventive_list' %}">Профилактика</a>{% endif %}
 {% if access_cases %}<a class="{% if nav == 'cases' %}active{% endif %}" href="{% url 'workplace:case_list' %}">Административные дела</a>{% endif %}
+{% if access_templates %}<a class="{% if nav == 'templates' %}active{% endif %}" href="{% url 'workplace:template_list' %}">Шаблоны писем</a>{% endif %}
 <a class="{% if nav == 'journals' %}active{% endif %}" href="{% url 'workplace:journals' %}">Журналы и отчёты</a>
 </nav><div class="sidebar-bottom">{% if user.is_staff %}<a href="{% url 'admin:index' %}">Администрирование ↗</a>{% endif %}<span>Учёт объектов и проверок</span></div></aside>
 {% endif %}

@@ -1,7 +1,7 @@
 from django.contrib.auth import views as auth_views
 from django.urls import path
 
-from . import letter_views, registry_views, views
+from . import letter_views, log_views, object_views, registry_views, template_views, views
 
 app_name = "workplace"
 urlpatterns = [
@@ -12,6 +12,9 @@ urlpatterns = [
     path("objects/new/", views.object_create, name="object_create"),
     path("objects/<int:pk>/", views.object_detail, name="object"),
     path("objects/<int:pk>/edit/", views.object_edit, name="object_edit"),
+    path("objects/<int:pk>/details/", object_views.object_details, name="object_details"),
+    path("objects/<int:pk>/expertises/new/", object_views.expertise_create, name="expertise_create"),
+    path("expertises/<int:pk>/edit/", object_views.expertise_edit, name="expertise_edit"),
     path("objects/<int:pk>/permits/new/", views.permit_create, name="permit_create"),
     path("permits/<int:pk>/edit/", views.permit_edit, name="permit_edit"),
     path("objects/<int:pk>/inspections/new/", views.inspection_create, name="inspection_create"),
@@ -49,4 +52,12 @@ urlpatterns = [
     path("cases/<int:pk>/", registry_views.case_detail, name="case"),
     path("cases/<int:pk>/edit/", registry_views.case_edit, name="case_edit"),
     path("lookups/inspections/", registry_views.inspection_lookup, name="inspection_lookup"),
+    path("letter-templates/", template_views.template_list, name="template_list"),
+    path("letter-templates/new/", template_views.template_create, name="template_create"),
+    path("letter-templates/<int:pk>/", template_views.template_detail, name="template"),
+    path("letter-templates/<int:pk>/edit/", template_views.template_edit, name="template_edit"),
+    path("logs/<slug:key>/", log_views.log_list, name="log"),
+    path("logs/<slug:key>/new/", log_views.log_edit, name="log_create"),
+    path("logs/<slug:key>/<int:pk>/", log_views.log_detail, name="log_record"),
+    path("logs/<slug:key>/<int:pk>/edit/", log_views.log_edit, name="log_edit"),
 ]
