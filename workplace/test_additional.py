@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from core.models import ConstructionObject, District, Expertise, Inspector, Organization
 from correspondence.models import LetterTemplate, OutgoingLetter
-from inspections.journal_pdf import conclusion_rows, unpaid_fine_rows, unarchived_rows
+from inspections.journal_pdf import conclusion_rows, inspection_rows, unpaid_fine_rows, unarchived_rows
 from inspections.models import AdminCase, Inspection, InspectionInspector, Notice, Refusal, Suspension
 from .forms import ObjectForm
 from .object_forms import ObjectDetailsForm
@@ -144,14 +144,66 @@ class AdditionalWorkplaceTests(TestCase):
 
     def test_unpaid_report_matches_source_date_mark_not_amount(self):
         base = {"inspection": self.check, "resolution_date": date(2025,1,20), "punishment": "fine", "fine": 1000,
-                "legacy_source": "main", "legacy_extra": {"ДатаПроверки": "2025-01-10"}}
+                "legacy_source": "main", "legacy_extra": {"ДатаПроверки": "2025-01-10", "ВСоотвСКодексом": "штраф"}}
         included = AdminCase.objects.create(**base, paid_amount=1000)
         AdminCase.objects.create(**base, paid_date=date(2025,1,21))
-        base["legacy_extra"] = {"ДатаПроверки": "2019-01-01"}
+        base["legacy_extra"] = {"ДатаПроверки": "2019-01-01", "ВСоотвСКодексом": "штраф"}
         AdminCase.objects.create(**base)
         rows = list(unpaid_fine_rows(AdminCase.objects.all(), date(2025,1,1), date(2025,12,31)))
         self.assertEqual(len(rows), 1)
         self.assertEqual(rows[0][1], "Д-1")
+
+    def test_conclusion_report_excludes_written_off_and_caseless_objects(self):
+        ConstructionObject.objects.create(name="Списанный", district=self.district, case_number="Д-2",
+            conclusion_number="21", conclusion_date=date(2025,1,11), is_written_off=True)
+        ConstructionObject.objects.create(name="Без дела", district=self.district,
+            conclusion_number="22", conclusion_date=date(2025,1,12))
+        rows = list(conclusion_rows(ConstructionObject.objects.all(), date(2025,1,1), date(2025,12,31)))
+        self.assertEqual([row[0] for row in rows], ["20"])
+
+    def test_unpaid_fines_with_same_date_sort_by_fine_like_access(self):
+        base = {"inspection": self.check, "resolution_date": date(2025, 1, 20), "punishment": "fine",
+                "legacy_source": "main", "legacy_extra": {"ДатаПроверки": "2025-01-10", "ВСоотвСКодексом": "штраф"}}
+        AdminCase.objects.create(**base, fine=6000)
+        AdminCase.objects.create(**base, fine=5000)
+        rows = list(unpaid_fine_rows(AdminCase.objects.all(), date(2025, 1, 1), date(2025, 12, 31)))
+        self.assertEqual([row[-1] for row in rows], ["5000.00", "6000.00"])
+
+    def test_imported_unpaid_report_uses_code_penalty_instead_of_punishment_kind(self):
+        base = {"inspection": self.check, "resolution_date": date(2025, 1, 20), "fine": 1000,
+                "legacy_source": "main"}
+        AdminCase.objects.create(**base, punishment="warning", legal_entity="Включить",
+            legacy_extra={"ДатаПроверки": "2025-01-10", "ВСоотвСКодексом": "ШТРАФ или предупреждение"})
+        AdminCase.objects.create(**base, punishment="fine", legal_entity="Не включать",
+            legacy_extra={"ДатаПроверки": "2025-01-10", "ВСоотвСКодексом": "предупреждение"})
+        AdminCase.objects.create(**base, punishment="fine", legal_entity="Без исходного основания",
+            legacy_extra={"ДатаПроверки": "2025-01-10"})
+        rows = list(unpaid_fine_rows(AdminCase.objects.all(), date(2025, 1, 1), date(2025, 12, 31)))
+        self.assertEqual([row[4] for row in rows], ["Включить"])
+
+    def test_new_unpaid_report_uses_entered_punishment(self):
+        AdminCase.objects.create(inspection=self.check, resolution_date=date(2025, 1, 20), fine=1000,
+                                 punishment="fine", legal_entity="Новое дело")
+        rows = list(unpaid_fine_rows(AdminCase.objects.all(), date(2025, 1, 1), date(2025, 12, 31)))
+        self.assertEqual([row[4] for row in rows], ["Новое дело"])
+
+    def test_inspection_journal_prescription_uses_legacy_recipient(self):
+        AdminCase.objects.create(inspection=self.check, prescription_date=date(2025, 1, 20),
+            legal_entity="Полное имя лица по делу", legacy_source="main",
+            legacy_extra={"ЮрЛицоДатПод": 'ООО "БОС"'})
+        rows = list(inspection_rows(Inspection.objects.filter(pk=self.check.pk), date(2020, 1, 1),
+                                    date(2040, 12, 31), executor_report=True))
+        self.assertEqual(rows[0][8], 'ООО "БОС"\n20.01.2025')
+
+    def test_executor_report_preserves_time_and_leaves_notes_unfilled(self):
+        self.check.date_start = timezone.make_aware(datetime(2025, 1, 20, 9, 15))
+        self.check.date_end = timezone.make_aware(datetime(2025, 1, 22, 17, 30))
+        self.check.save()
+        qs = Inspection.objects.filter(pk=self.check.pk)
+        rows = list(inspection_rows(qs, date(2025, 1, 1), date(2025, 12, 31), executor_report=True))
+        self.assertEqual(rows[0][6], "20.01.2025 09:15\n22.01.2025 17:30")
+        self.assertEqual(rows[0][-1], "")
+        self.assertEqual(list(inspection_rows(qs, date(2025, 1, 1), date(2025, 12, 31)))[0][-1], self.check.result)
 
     def test_new_journal_permissions_and_required_inspector(self):
         self.assertEqual(self.client.get(self.url("journal", "conclusions")).status_code, 403)
@@ -173,15 +225,18 @@ class AdditionalWorkplaceTests(TestCase):
             self.assertEqual(len(list(render.call_args.args[3])), 1)
             self.assertIn(self.inspector.full_name, render.call_args.kwargs["subtitle"])
 
-    def test_executor_report_case_column_uses_object_inspector_like_access(self):
+    def test_executor_report_case_column_uses_primary_inspector_initials_like_access(self):
         self.grant("view_inspection", "view_admincase")
         assigned = Inspector.objects.create(full_name="Ответственный за объект")
         self.obj.inspector = assigned; self.obj.save()
+        self.inspector.name_with_initials = "И.И. Иванов"; self.inspector.save()
+        secondary = Inspector.objects.create(full_name="Второй проверяющий", name_with_initials="П.П. Петров")
+        InspectionInspector.objects.create(inspection=self.check, inspector=secondary, seq=2)
         with patch("workplace.views.render_journal", return_value=b"%PDF-test") as render:
             self.client.get(self.url("journal", "inspections-by-inspector"), {
                 "start": "2000-01-01", "end": "2040-01-01", "inspector": self.inspector.pk})
             rows = list(render.call_args.args[3])
-            self.assertIn(assigned.full_name, rows[0][1])
+            self.assertEqual(rows[0][1], "Д-1\nИ.И. Иванов")
 
     def test_working_log_crud_permissions_and_legacy_preservation(self):
         self.grant("view_constructionobject")

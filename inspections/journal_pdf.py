@@ -5,7 +5,6 @@ import re
 from xml.sax.saxutils import escape
 
 from django.utils import timezone
-from django.db.models import Q
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle
@@ -62,7 +61,8 @@ def case_in_source_period(case):
 
 
 def conclusion_rows(queryset, start, end):
-    records = queryset.filter(conclusion_date__range=(start, end)).exclude(conclusion_number="").select_related(
+    records = queryset.filter(conclusion_date__range=(start, end), is_written_off=False).exclude(
+        conclusion_number="").exclude(case_number="").select_related(
         "developer", "inspector").order_by("conclusion_date", "conclusion_number", "pk")
     for obj in records.iterator(chunk_size=250):
         yield (obj.conclusion_number, format_date(obj.conclusion_date), obj.name, obj.address,
@@ -71,12 +71,18 @@ def conclusion_rows(queryset, start, end):
 
 
 def unpaid_fine_rows(queryset, start, end):
-    records = queryset.filter(resolution_date__range=(start, end), paid_date__isnull=True, fine__gt=0).filter(
-        Q(punishment="fine") | Q(punishment_raw__icontains="штраф")
-    ).select_related("inspection__object", "inspector").order_by("resolution_date", "pk")
+    records = queryset.filter(resolution_date__range=(start, end), paid_date__isnull=True, fine__gt=0
+    ).select_related("inspection__object", "inspector").order_by("resolution_date", "fine", "pk")
     index = 0
     for case in records.iterator(chunk_size=250):
         if not case_in_source_period(case):
+            continue
+        # SQL-функция проверяет ВСоотвСКодексом, а не отдельное поле ВидНаказ.
+        # У новых дел исходного поля нет: используется введённое наказание.
+        if case.legacy_source:
+            if "штраф" not in legacy(case, "ВСоотвСКодексом").casefold():
+                continue
+        elif case.punishment != "fine" and "штраф" not in case.punishment_raw.casefold():
             continue
         index += 1
         obj = case.inspection.object if case.inspection else None
@@ -94,7 +100,7 @@ def unarchived_rows(queryset, start, end):
                str(obj.legacy_code) if obj.legacy_code is not None else "", obj.notes)
 
 
-def inspection_rows(queryset, start, end, *, object_inspector=False):
+def inspection_rows(queryset, start, end, *, executor_report=False):
     records = (queryset.filter(date_start__date__range=(start, end)).exclude(result="")
         .select_related("object", "object__inspector", *("object__" + party.organization_field for party in PARTIES))
         .prefetch_related("participants__organization", "inspector_links__inspector", "admin_cases")
@@ -107,8 +113,9 @@ def inspection_rows(queryset, start, end, *, object_inspector=False):
         obj = act.object
         officials = lines(*(row.inspector.name_with_initials or row.inspector.full_name
                            for row in act.inspector_links.all()))
-        if object_inspector:
-            officials = obj.inspector.full_name if obj and obj.inspector else ""
+        if executor_report:
+            primary = next((row.inspector for row in act.inspector_links.all() if row.seq == 1), None)
+            officials = (primary.name_with_initials or primary.full_name) if primary else ""
         participants = {row.seq: row for row in act.participants.all()}
         organizations, numbers, orders = [], [], []
         for party in PARTIES:
@@ -129,7 +136,8 @@ def inspection_rows(queryset, start, end, *, object_inspector=False):
         for case in act.admin_cases.all():
             if case.prescription_date or case.prescription_deadline or case.extended_until:
                 prescriptions.append(lines(
-                    case.legal_entity if case.prescription_date else "",
+                    (legacy(case, "ЮрЛицоДатПод") if case.legacy_source else case.legal_entity)
+                    if case.prescription_date else "",
                     format_date(case.prescription_date), format_date(case.prescription_deadline),
                     f"Продлено до {format_date(case.extended_until)}" if case.extended_until else "",
                 ))
@@ -137,8 +145,9 @@ def inspection_rows(queryset, start, end, *, object_inspector=False):
                 completion.append(actual)
         yield (str(index), lines(obj.case_number if obj else "", officials), obj.name if obj else "",
                obj.address if obj else "", lines(*organizations), lines(*orders),
-               lines(format_date(act.date_start), format_date(act.date_end)), lines(*numbers),
-               lines(*prescriptions), lines(*completion), act.result)
+               lines(format_date(act.date_start, time=executor_report),
+                     format_date(act.date_end, time=executor_report)), lines(*numbers),
+               lines(*prescriptions), lines(*completion), "" if executor_report else act.result)
 
 
 def number_and_date(number, when):
@@ -225,7 +234,7 @@ JOURNALS = {
 
 JOURNALS.update({
     "inspections-by-inspector": ("Журнал проверок по исполнителю", *JOURNALS["inspections"][1:3],
-                                 lambda qs, start, end: inspection_rows(qs, start, end, object_inspector=True)),
+                                 lambda qs, start, end: inspection_rows(qs, start, end, executor_report=True)),
     "conclusions": ("Журнал заключений", ("№ заключения", "Дата", "Объект", "Адрес", "Застройщик", "Исполнитель", "№ дела"),
                     (10, 9, 27, 20, 17, 10, 7), conclusion_rows),
     "unpaid-fines": ("Журнал неоплаченных штрафов", ("№", "№ дела объекта", "Дата постановления", "Исполнитель", "Юридическое лицо", "Штраф, ₽"),
