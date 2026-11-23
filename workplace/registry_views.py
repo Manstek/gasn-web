@@ -11,6 +11,7 @@ from django.views.decorators.http import require_GET, require_http_methods
 
 from core.models import ConstructionObject
 from inspections.act_pdf import preventive_visit_place, render_preventive_visit
+from inspections.case_pdf import can_print_case, case_party, case_print_options, render_case_document
 from inspections.models import AdminCase, Inspection, PreventiveMeasure
 
 from .permissions import require_access
@@ -106,7 +107,25 @@ def preventive_detail(request, pk):
 @require_GET
 def case_detail(request, pk):
     case = get_object_or_404(case_queryset(), pk=pk)
-    return render(request, "workplace/admin_case.html", context(request, nav="cases", case=case, title=f"Дело {case}"))
+    options = [(key, label) for key, label in case_print_options(case) if can_print_case(request.user, key)]
+    return render(request, "workplace/admin_case.html", context(
+        request, nav="cases", case=case, respondent=case_party(case), print_options=options, title=f"Дело {case}"))
+
+
+@require_access("inspections.admincase")
+@require_GET
+def case_pdf(request, pk, variant):
+    from inspections.case_pdf import CASE_PRINT_FORMS
+    if variant not in CASE_PRINT_FORMS:
+        raise Http404
+    if not can_print_case(request.user, variant):
+        raise PermissionDenied
+    case = get_object_or_404(case_queryset(), pk=pk)
+    try:
+        data = render_case_document(case, variant)
+    except ValueError as exc:
+        raise Http404(str(exc)) from exc
+    return pdf_response(data, f"case-{pk}-{variant}.pdf")
 
 
 def query_record(model, value):

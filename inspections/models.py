@@ -245,6 +245,10 @@ class AdminCase(LegacyMixin):
         OTHER = "other", "другое"
 
     case_no = models.CharField("номер дела", max_length=100, blank=True)
+    respondent_role = models.CharField("участник строительства, к которому относятся нарушения", max_length=20,
+        blank=True, choices=[("developer", "Застройщик"), ("customer", "Заказчик"),
+            ("contractor", "Подрядчик"), ("contractor2", "Подрядчик 2"), ("contractor3", "Подрядчик 3")],
+        help_text="Для новых дел выберите участника для печати нарушений. У перенесённых дел пустое поле сохраняет исходный отбор.")
     inspection = models.ForeignKey(Inspection, verbose_name="проверка", null=True, blank=True,
                                    on_delete=models.PROTECT, related_name="admin_cases")
     inspector = models.ForeignKey(Inspector, verbose_name="инспектор", null=True, blank=True,
@@ -256,6 +260,8 @@ class AdminCase(LegacyMixin):
     article_koap = models.CharField("статья КоАП", max_length=100, blank=True)
     protocol_no = models.CharField("номер протокола", max_length=100, blank=True)
     protocol_date = models.DateField("дата протокола", null=True, blank=True)
+    protocol_time = models.TimeField("время составления протокола", null=True, blank=True,
+        help_text="У перенесённого дела пустое поле сохраняет исходное время, если дата протокола не изменена.")
     resolution_no = models.CharField("номер постановления", max_length=100, blank=True)
     resolution_date = models.DateField("дата постановления", null=True, blank=True)
     punishment = models.CharField("наказание", max_length=20, choices=Punishment.choices, blank=True)

@@ -51,6 +51,7 @@ urlpatterns = [
     path("cases/new/", registry_views.case_create, name="case_create"),
     path("cases/<int:pk>/", registry_views.case_detail, name="case"),
     path("cases/<int:pk>/edit/", registry_views.case_edit, name="case_edit"),
+    path("cases/<int:pk>/print/<slug:variant>.pdf", registry_views.case_pdf, name="case_pdf"),
     path("lookups/inspections/", registry_views.inspection_lookup, name="inspection_lookup"),
     path("letter-templates/", template_views.template_list, name="template_list"),
     path("letter-templates/new/", template_views.template_create, name="template_create"),

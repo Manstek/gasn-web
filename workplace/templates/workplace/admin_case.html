@@ -6,4 +6,9 @@
 <section class="panel"><h2>Факты нарушения</h2><div class="prose">{{ case.facts|default:"Не заполнены"|linebreaksbr }}</div></section>
 <div class="detail-grid"><section class="panel"><h2>Предписание и продление</h2><dl><dt>Номер</dt><dd>{{ case.prescription_no|default:"—" }}</dd><dt>Дата</dt><dd>{{ case.prescription_date|date:"d.m.Y"|default:"—" }}</dd><dt>Срок исполнения</dt><dd>{{ case.prescription_deadline|date:"d.m.Y"|default:"—" }}</dd><dt>Дата решения</dt><dd>{{ case.decision_date|date:"d.m.Y"|default:"—" }}</dd><dt>Решение о продлении</dt><dd>{{ case.extension_decision_date|date:"d.m.Y"|default:"—" }}</dd><dt>Продлено до</dt><dd>{{ case.extended_until|date:"d.m.Y"|default:"—" }}</dd></dl></section>
 <section class="panel"><h2>Приглашение</h2><dl><dt>Дата</dt><dd>{{ case.invitation_date|date:"d.m.Y"|default:"—" }}</dd><dt>Время</dt><dd>{{ case.invitation_time|time:"H:i:s"|default:"—" }}</dd></dl><h3>Печать</h3><a class="button" href="{% url 'workplace:journal' 'resolutions' %}">Журнал постановлений в PDF</a></section></div>
+<section class="panel"><h2>Документы дела в PDF</h2>
+{% if respondent %}<p class="muted">Нарушения для участника: {{ respondent.label }}.</p>{% elif case.inspection_id %}<p class="hint">Для печати списка нарушений выберите участника строительства в форме дела.</p>{% endif %}
+{% for key, label in print_options %}<a class="button" href="{% url 'workplace:case_pdf' case.pk key %}">{{ label }}</a> {% empty %}<p class="muted">Для печати нужны реквизиты документа и права просмотра проверки и нарушений. Предписание доступно при наличии нарушений с предписываемыми мерами.</p>{% endfor %}
+{% if case.resolution_no or case.resolution_date %}<p class="hint">Для постановления доступна карточка реквизитов. Бланк самого постановления в исходной программе пока не найден.</p>{% endif %}
+</section>
 {% endblock %}

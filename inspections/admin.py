@@ -3,11 +3,14 @@ from django.core.exceptions import PermissionDenied
 from django.http import Http404, HttpResponse
 from django.urls import path, reverse
 from django.utils.html import format_html, format_html_join
+from django.utils.decorators import method_decorator
+from django.views.decorators.http import require_GET
 from photos.admin import InspectionPhotoInline, ViolationPhotoInline
 
 from .act_pdf import (INSPECTION_PRINT_FORMS, party_options, protocol_available, render_act,
                       render_preventive_visit, render_protocol)
 from .journal_admin import JournalAdminMixin
+from .case_pdf import CASE_PRINT_FORMS, can_print_case, case_print_options, render_case_document
 
 from .models import (AdminCase, Inspection, InspectionInspector, InspectionParticipant, MandatoryRequirement,
                      NormativeDocument, Notice, PreventiveMeasure, Refusal, Suspension, Violation,
@@ -30,6 +33,36 @@ class AdminCaseAdmin(JournalAdminMixin, admin.ModelAdmin):
     search_fields = ("case_no", "protocol_no", "resolution_no", "prescription_no", "legal_entity", "legacy_key")
     autocomplete_fields = ("inspection", "inspector")
     list_select_related = ("inspection", "inspector")
+    readonly_fields = ("document_links",)
+
+    @admin.display(description="Документы дела")
+    def document_links(self, obj):
+        if not obj or not obj.pk:
+            return "Сохраните дело"
+        return format_html_join(" · ", '<a href="{}">{}</a>', (
+            (reverse("admin:inspections_admincase_document_pdf", args=(obj.pk, key)), label)
+            for key, label in case_print_options(obj)))
+
+    def get_urls(self):
+        return [path("<int:object_id>/print/<slug:variant>.pdf", self.admin_site.admin_view(self.document_pdf),
+                     name="inspections_admincase_document_pdf")] + super().get_urls()
+
+    @method_decorator(require_GET)
+    def document_pdf(self, request, object_id, variant):
+        if variant not in CASE_PRINT_FORMS:
+            raise Http404
+        if not can_print_case(request.user, variant):
+            raise PermissionDenied
+        obj = self.get_object(request, str(object_id))
+        if obj is None:
+            raise Http404
+        if not self.has_view_or_change_permission(request, obj):
+            raise PermissionDenied
+        try:
+            data = render_case_document(obj, variant)
+        except ValueError as exc:
+            raise Http404(str(exc)) from exc
+        return pdf_response(data, f"case-{obj.pk}-{variant}.pdf")
 
 
 @admin.register(Refusal)

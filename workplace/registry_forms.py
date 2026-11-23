@@ -42,11 +42,12 @@ class AdminCaseForm(WorkForm):
 
     class Meta:
         model = AdminCase
-        fields = ("case_no", "inspection", "inspector", "person_type", "official", "legal_entity", "facts",
-                  "article_koap", "protocol_no", "protocol_date", "resolution_no", "resolution_date", "punishment",
+        fields = ("case_no", "inspection", "inspector", "person_type", "respondent_role", "official", "legal_entity", "facts",
+                  "article_koap", "protocol_no", "protocol_date", "protocol_time", "resolution_no", "resolution_date", "punishment",
                   "fine", "paid_amount", "paid_date", "prescription_no", "prescription_date", "prescription_deadline",
                   "decision_date", "extension_decision_date", "extended_until", "invitation_date", "invitation_time")
-        widgets = {"invitation_time": forms.TimeInput(format="%H:%M:%S", attrs={"type": "time", "step": "1"})}
+        widgets = {name: forms.TimeInput(format="%H:%M:%S", attrs={"type": "time", "step": "1"})
+                   for name in ("invitation_time", "protocol_time")}
 
     def __init__(self, *args, user, **kwargs):
         super().__init__(*args, **kwargs)
