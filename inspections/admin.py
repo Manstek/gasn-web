@@ -197,7 +197,7 @@ class InspectionAdmin(JournalAdminMixin, admin.ModelAdmin):
     fieldsets = (
         (None, {"fields": ("object", "district", ("number", "kind", "form", "kind_raw"), "knm_type",
                            "unscheduled_basis", ("date_start", "date_end", "act_date"), "program_date",
-                           ("place", "work_type"), "is_archived")}),
+                           ("place", "work_type"), "documentary_address", "is_archived")}),
         ("Содержание акта", {"fields": ("subject", "order", "works_on_day", "text", "no_violations",
                                         "unfulfilled_prescription", "proposals", "result",
                                         "prescription_deadline")}),

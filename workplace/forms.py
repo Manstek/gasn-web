@@ -68,7 +68,7 @@ class InspectionForm(WorkForm):
 
     class Meta:
         model = Inspection
-        fields = ("number", "kind", "form", "date_start", "date_end", "act_date", "program_date", "place",
+        fields = ("number", "kind", "form", "date_start", "date_end", "act_date", "program_date", "place", "documentary_address",
                   "subject", "order", "works_on_day", "text", "no_violations", "unfulfilled_prescription",
                   "proposals", "result", "prescription_deadline", "erknm_code", "notes", "is_archived")
 
@@ -82,6 +82,8 @@ class InspectionForm(WorkForm):
         start, end = data.get("date_start"), data.get("date_end")
         if start and end and end < start:
             self.add_error("date_end", "Окончание проверки должно быть не раньше её начала.")
+        if data.get("form") == "documentary" and not self.instance.legacy_source and not data.get("documentary_address"):
+            self.add_error("documentary_address", "Укажите место проведения документарной проверки для акта.")
         return data
 
     def save_inspectors(self):

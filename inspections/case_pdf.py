@@ -5,7 +5,7 @@ from pathlib import Path
 from reportlab.lib import colors
 from reportlab.platypus import Image, KeepTogether, LongTable
 
-from .act_pdf import (EMPTY, PARTIES, PrintDocument, format_date, legacy, lines,
+from .act_pdf import (EMPTY, PARTIES, PARTY_SEQUENCES, REPRESENTATIVE_SEQUENCES, PrintDocument, format_date, legacy, lines,
                       party_contract, permit_details)
 
 
@@ -75,6 +75,38 @@ def case_party(case):
     return next((party for party in PARTIES if party.key == key), None)
 
 
+def case_participant(case, slots):
+    party = case_party(case)
+    if not case.inspection_id or not party or party.key not in slots:
+        return None
+    return case.inspection.participants.filter(seq=slots[party.key]).first()
+
+
+def case_organization(case):
+    """Справочник используется только для нового дела того же юридического лица."""
+    if case.legacy_source or case.person_type != "Ю" or not case.inspection_id:
+        return None
+    participant = case_participant(case, PARTY_SEQUENCES)
+    party = case_party(case)
+    obj = case.inspection.object
+    org = participant.organization if participant and participant.organization_id else (
+        getattr(obj, party.organization_field) if obj and party else None)
+    if org and case.legal_entity.strip().casefold() in {
+            name.strip().casefold() for name in (org.short_name, org.full_name) if name.strip()}:
+        return org
+    return None
+
+
+def case_representative(case):
+    representative = case_participant(case, REPRESENTATIVE_SEQUENCES) if not case.legacy_source else None
+    return source_text(case, "ОтвПредставит", lines(representative.position, representative.full_name)
+                       if representative else "")
+
+
+def object_work_type(obj):
+    return (obj.get_work_type_display() or obj.work_type_raw) if obj else ""
+
+
 def case_violations(case, *, prescription=False):
     if not case.inspection_id:
         return []
@@ -119,6 +151,7 @@ def decision_details(case):
     act, party = case.inspection, case_party(case)
     if not act or not party:
         return "", ""
+    participant = case_participant(case, PARTY_SEQUENCES)
     decision = act.order if party.key == "developer" else legacy(act, party.decision)
     if not decision:
         registry_key = {"developer": "НомПровЗастр", "customer": "НомПровЗак", "contractor": "НомПровПод",
@@ -132,6 +165,9 @@ def decision_details(case):
             pass
     number = str(act.number) if party.key == "developer" and act.number is not None else (
         legacy(act, party.act_number) if party.key != "developer" else "")
+    if participant and not case.legacy_source:
+        decision = participant.order or decision
+        number = participant.act_number or number
     return decision, number
 
 
@@ -141,13 +177,15 @@ def order_reference(value):
 
 def violation_description(row, *, prescription=False):
     if prescription:
+        if not row.legacy_source:
+            return lines(row.requirement.name if row.requirement else "", row.text, row.wording)
         return lines(row.requirement.name if row.requirement else "", row.wording)
     return lines(" ".join(filter(None, (row.place, row.text))) or (
         row.requirement.name if row.requirement else ""), row.wording)
 
 
 def violation_document(row, *, prescription=False):
-    if prescription:
+    if prescription and row.legacy_source:
         return row.requirement.law if row.requirement else ""
     if row.legacy_source:
         return " ".join(filter(None, (row.tech_regulation_ref, legacy(row, "НаимНормДок"),
@@ -209,6 +247,7 @@ def render_case_protocol(case, *, old_form=False):
     document_header(pdf)
     act, inspector = case.inspection, case.inspector
     obj = act.object if act else None
+    org = case_organization(case)
     pdf.field("Дата составления", protocol_date(case))
     pdf.field("Место составления", source_text(case, "МестоСоставления", act.place if act else ""))
     officer = lines(inspector.position_dative, inspector.name_dative) if inspector else ""
@@ -218,8 +257,10 @@ def render_case_protocol(case, *, old_form=False):
              "ИП": "индивидуального предпринимателя"}
     pdf.field("В отношении", lines(kinds.get(case.person_type, case.person_type), case.legal_entity))
     address_label = "Расположенного по адресу" if case.person_type == "Ю" else "Проживающего по адресу"
-    pdf.field(address_label, legacy(case, "АдресОрг"))
-    pdf.field("Реквизиты", legacy(case, "Реквизиты"))
+    pdf.field(address_label, source_text(case, "АдресОрг", org.legal_address if org else ""))
+    pdf.field("Реквизиты", source_text(case, "Реквизиты", lines(
+        "ИНН " + org.inn if org and org.inn else "", "ОГРН " + org.ogrn if org and org.ogrn else "",
+        org.bank_details if org else "")))
     pdf.field("Должностное лицо", " ".join(filter(None, (legacy(case, "Должн"), case.official))))
     pdf.field("Контактный телефон", legacy(case, "Телеф"))
     if legacy(case, "ДругиеДанные"):
@@ -228,8 +269,11 @@ def render_case_protocol(case, *, old_form=False):
     if act:
         pdf.field("Окончание проверки", timestamp(act.date_end))
     pdf.story.append(pdf.paragraph("В ходе проведения инспекционной проверки" if act and act.date_start else "Установлено, что"))
-    work = source_text(case, "ВидРаб", obj.work_type_raw if obj else "").casefold()
-    action = "строительстве" if work == "строительство" else "реконструкции"
+    work = source_text(case, "ВидРаб", object_work_type(obj)).casefold()
+    action = {"строительство": "строительстве", "реконструкция": "реконструкции",
+              "капитальный ремонт": "капитальном ремонте"}.get(work, "____________________")
+    if case.legacy_source:
+        action = "строительстве" if work == "строительство" else "реконструкции"
     pdf.field(f"При {action} объекта капитального строительства", source_text(case, "Объект", obj.name if obj else ""))
     pdf.field("Адрес объекта", source_text(case, "АдресОбъекта", obj.address if obj else ""))
     decision, _ = decision_details(case)
@@ -258,7 +302,7 @@ def render_case_protocol(case, *, old_form=False):
     else:
         pdf.story.append(pdf.paragraph("В чем усматриваются признаки состава административного правонарушения, "
             f"предусмотренного {case.article_koap or EMPTY} Кодекса Российской Федерации об административных правонарушениях."))
-    representative = legacy(case, "ОтвПредставит")
+    representative = case_representative(case)
     explanation = "Объяснения физического лица или законного представителя юридического лица, в отношении которого " \
                   "возбуждено дело, иные сведения, необходимые для разрешения дела"
     if not old_form:
@@ -275,7 +319,7 @@ def render_case_protocol(case, *, old_form=False):
     pdf.field("Подпись", EMPTY)
     pdf.section("Объяснения и замечания по содержанию протокола", "Отсутствуют / прилагаются к протоколу " + EMPTY)
     pdf.field("Подпись должностного лица, составившего протокол", lines(
-        inspector.name_with_initials if inspector else legacy(case, "Исполнит"), EMPTY))
+        (inspector.name_with_initials or inspector.full_name) if inspector else legacy(case, "Исполнит"), EMPTY))
     absence_values = ("Должн", "ДолжЛицо", "НомДатаИзвещПротокол")
     if (case.legacy_source and case.legacy_extra.get("ОтвПредставит") is None
             and all(case.legacy_extra.get(key) is not None for key in absence_values)):
@@ -292,8 +336,9 @@ def render_case_prescription(case, *, old_form=False):
         raise ValueError("У дела нет нарушений с предписываемыми мерами")
     act, inspector = case.inspection, case.inspector
     obj = act.object if act else None
-    work = obj.work_type_raw.strip().casefold() if obj else ""
-    kind = {"строительство": "СТРОИТЕЛЬСТВЕ", "реконструкция": "РЕКОНСТРУКЦИИ"}.get(work, "КАПИТАЛЬНОМ РЕМОНТЕ")
+    work = ((obj.work_type_raw if obj else "") if case.legacy_source else object_work_type(obj)).strip().casefold()
+    kind = {"строительство": "СТРОИТЕЛЬСТВЕ", "реконструкция": "РЕКОНСТРУКЦИИ",
+            "капитальный ремонт": "КАПИТАЛЬНОМ РЕМОНТЕ"}.get(work, "КАПИТАЛЬНОМ РЕМОНТЕ" if case.legacy_source else EMPTY)
     title = f"ПРЕДПИСАНИЕ № {case.prescription_no or '____'}\nОБ УСТРАНЕНИИ НАРУШЕНИЙ ПРИ {kind} ОБЪЕКТА КАПИТАЛЬНОГО СТРОИТЕЛЬСТВА"
     pdf = PrintDocument(title)
     document_header(pdf, emblem=not old_form)
@@ -303,7 +348,8 @@ def render_case_prescription(case, *, old_form=False):
     pdf.field("Место составления", source_text(case, "Район" if old_form else "МестоСоставления", act.place if act else ""))
     recipient = source_text(case, "ЮрЛицоДатПод", case.legal_entity)
     pdf.field("Выдано", recipient)
-    pdf.field("Адрес организации", legacy(case, "АдресОрг"))
+    org = case_organization(case)
+    pdf.field("Адрес организации", source_text(case, "АдресОрг", org.legal_address if org else ""))
     pdf.field("Объект капитального строительства", source_text(case, "Объект", obj.name if obj else ""))
     pdf.field("Адрес объекта", source_text(case, "АдресОбъекта", obj.address if obj else ""))
     pdf.field("На день проверки производились работы", legacy(case, "РаботыНаМомент"))
@@ -311,9 +357,9 @@ def render_case_prescription(case, *, old_form=False):
     fallback_date = case_check_date(case) if case.legacy_source else (act.date_start if act else None)
     when = format_date(act.date_end if act and act.date_end else fallback_date)
     if old_form:
-        work = source_text(case, "ВидРаб", obj.work_type_raw if obj else "").casefold()
+        work = source_text(case, "ВидРаб", object_work_type(obj)).casefold()
         pdf.field("В отношении", {"строительство": "строительства", "реконструкция": "реконструкции"}.get(
-            work, "капитального ремонта"))
+            work, "капитального ремонта" if case.legacy_source or work == "капитальный ремонт" else EMPTY))
         pdf.story.append(pdf.paragraph(f"По результатам проведенной проверки составлен акт № {number or EMPTY} "
             f"от {when or EMPTY}, на основании которого предписываю:"))
     else:
@@ -321,7 +367,7 @@ def render_case_prescription(case, *, old_form=False):
             f"составлен акт № {number or EMPTY} от {when or EMPTY} и установлено, что юридическим лицом "
             "(индивидуальным предпринимателем):"))
         pdf.story.append(pdf.paragraph(recipient))
-        pdf.field("ИНН", legacy(case, "ИНН"))
+        pdf.field("ИНН", source_text(case, "ИНН", org.inn if org else ""))
         pdf.story.append(pdf.paragraph("допущены и предписываются к устранению следующие нарушения:", "section"))
     add_violation_table(pdf, rows, prescription=True, compact=old_form)
     if old_form:
@@ -342,7 +388,7 @@ def render_case_prescription(case, *, old_form=False):
         if second:
             signatures.append(pdf.paragraph(lines(second.position, second.full_name, EMPTY)))
     signatures += [pdf.paragraph("Экземпляр предписания получил:", "section"),
-        pdf.paragraph(lines(legacy(case, "ДолжОтвПредст"), legacy(case, "ОтвПредставит"), EMPTY)),
+        pdf.paragraph(lines(legacy(case, "ДолжОтвПредст"), case_representative(case), EMPTY)),
         pdf.paragraph("Реквизиты документа о представительстве: " + EMPTY),
         pdf.paragraph('«____» __________ _____ г.     Подпись ' + EMPTY)]
     pdf.story.append(KeepTogether(signatures))

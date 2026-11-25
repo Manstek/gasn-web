@@ -399,7 +399,7 @@ def render_act(inspection, party, violations, variant="act"):
                     for p in participants if (p.full_name or p.position)
                     and (p == party_record or p == representative or p.role == ParticipantRole.OTHER))))
     section("5. Объект проверки", obj.name if obj else "")
-    address = legacy(inspection, "АдресДокумент") if documentary else (obj.address if obj else "")
+    address = (inspection.documentary_address or legacy(inspection, "АдресДокумент")) if documentary else (obj.address if obj else "")
     section("6. Место проведения проверки", address)
     section("7. Контролируемое лицо", lines(
         party.label, organization.full_name or organization.short_name if organization else EMPTY,

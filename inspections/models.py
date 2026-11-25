@@ -113,6 +113,8 @@ class Inspection(LegacyMixin):
     act_date = models.DateTimeField("дата составления акта", null=True, blank=True)
     program_date = models.DateField("дата проверки по программе", null=True, blank=True)
     place = models.CharField("место составления", max_length=150, blank=True)
+    documentary_address = models.CharField("место проведения документарной проверки", max_length=600, blank=True,
+        help_text="Адрес проведения документарной проверки для пункта 6 акта. Не путать с местом составления.")
     work_type = models.CharField("вид работ", max_length=50, blank=True)
 
     inspectors = models.ManyToManyField(Inspector, verbose_name="проверяющие", through="InspectionInspector",
