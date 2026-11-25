@@ -40,6 +40,7 @@ urlpatterns = [
     path("letters/outgoing/new/", letter_views.outgoing_create, name="outgoing_create"),
     path("letters/outgoing/<int:pk>/", letter_views.outgoing_detail, name="outgoing"),
     path("letters/outgoing/<int:pk>/edit/", letter_views.outgoing_edit, name="outgoing_edit"),
+    path("letters/outgoing/<int:pk>/letter.pdf", letter_views.outgoing_pdf, name="outgoing_pdf"),
     path("lookups/incoming/", letter_views.incoming_lookup, name="incoming_lookup"),
     path("lookups/objects/", letter_views.object_lookup, name="object_lookup"),
     path("preventive/", registry_views.preventive_list, name="preventive_list"),

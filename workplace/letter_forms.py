@@ -40,6 +40,10 @@ class OutgoingForm(WorkForm):
                   "postal_code", "reply_to", "object", "reply_note")
         widgets = {"object": LookupSelect("workplace:object_lookup", "Название, адрес или номер дела объекта")}
         labels = {"reply_note": "Отметка «Ответ на»"}
+        help_texts = {
+            "reply_note": "Реквизиты входящего для печати в письме. Если поле пустое, сохраняется ссылка из оригинала; связь с входящим сама по себе текст не подставляет.",
+            "signed_by": "Подписант для печати: укажите нужную должность и ФИО. Фиксированная подпись из старого бланка не подставляется.",
+        }
 
     def __init__(self, *args, user, **kwargs):
         super().__init__(*args, **kwargs)

@@ -11,10 +11,11 @@ from django.views.decorators.http import require_GET, require_http_methods
 
 from core.models import ConstructionObject
 from correspondence.models import IncomingLetter, LetterTemplate, OutgoingLetter
+from correspondence.letter_pdf import render_outgoing_letter
 
 from .letter_forms import IncomingForm, LetterFilter, OutgoingForm, incoming_label
 from .permissions import can_view, require_access
-from .views import context
+from .views import context, pdf_response
 
 
 def incoming_queryset():
@@ -99,6 +100,13 @@ def outgoing_detail(request, pk):
     letter = get_object_or_404(outgoing_queryset(), pk=pk)
     return render(request, "workplace/outgoing_letter.html", context(
         request, nav="outgoing", letter=letter, title=f"Исходящее № {letter.number}"))
+
+
+@require_access("correspondence.outgoingletter")
+@require_GET
+def outgoing_pdf(request, pk):
+    letter = get_object_or_404(OutgoingLetter.objects.select_related("executor", "district"), pk=pk)
+    return pdf_response(render_outgoing_letter(letter), f"outgoing-{pk}.pdf")
 
 
 def save_letter(request, incoming, instance=None):

@@ -14,6 +14,7 @@
   </dl></section>
 </div>
 {% if not letter.reply_to_id and access_incoming %}{% if letter.reply_reference or letter.reply_note %}<p class="notice">В оригинале есть ссылка на входящее письмо, но однозначная связь не установлена. Проверьте реквизиты и выберите входящее письмо при редактировании.</p>{% endif %}{% endif %}
+<section class="panel"><h2>Печать письма</h2><a class="button" href="{% url 'workplace:outgoing_pdf' letter.pk %}">Письмо в PDF</a><p class="muted">Перед отправкой проверьте адресата, текст и подписанта. PDF формируется как черновик для сверки.</p></section>
 <section class="panel"><h2>{{ letter.subject|default:"Содержание письма" }}</h2>{% if letter.greeting %}<p>{{ letter.greeting|linebreaksbr }}</p>{% endif %}<div class="prose">{{ letter.text|default:"Текст не заполнен."|linebreaksbr }}</div>
 {% if letter.attachments %}<h3>Приложения</h3><div class="prose">{{ letter.attachments|linebreaksbr }}</div>{% endif %}{% if letter.signed_by %}<h3>Подпись</h3><p>{{ letter.signed_by }}</p>{% endif %}</section>
 {% endblock %}
