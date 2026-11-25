@@ -1,4 +1,4 @@
-"""Индивидуальные документы дела: R_284 «Протокол новый», R_152 «Предписание»."""
+"""Документы дела: протоколы R_284/R_154 и предписания R_152/R_263."""
 from datetime import datetime
 from pathlib import Path
 
@@ -12,11 +12,15 @@ from .act_pdf import (EMPTY, PARTIES, PrintDocument, format_date, legacy, lines,
 CASE_PRINT_FORMS = {
     "protocol": "Протокол об административном правонарушении",
     "prescription": "Предписание об устранении нарушений",
+    "protocol-legacy": "Протокол (старый бланк)",
+    "prescription-legacy": "Предписание (старый бланк)",
     "resolution": "Реквизиты постановления",
 }
 CASE_PRINT_PERMISSIONS = {
     "protocol": ("admincase", "inspection", "violation"),
     "prescription": ("admincase", "inspection", "violation"),
+    "protocol-legacy": ("admincase", "inspection", "violation"),
+    "prescription-legacy": ("admincase", "inspection", "violation"),
     "resolution": ("admincase",),
 }
 PRESCRIPTION_RESTRICTION = (
@@ -106,6 +110,8 @@ def case_print_options(case):
             case_violations(case, prescription=True)),
         "resolution": bool(case.resolution_no or case.resolution_date),
     }
+    available["protocol-legacy"] = available["protocol"]
+    available["prescription-legacy"] = available["prescription"]
     return [(key, label) for key, label in CASE_PRINT_FORMS.items() if available[key]]
 
 
@@ -152,19 +158,28 @@ def violation_document(row, *, prescription=False):
         row.requirement.law if row.requirement else "")
 
 
-def add_violation_table(pdf, rows, *, prescription=False):
+def add_violation_table(pdf, rows, *, prescription=False, compact=False):
     labels = ["№ п/п", "Наименование обязательного требования, которое нарушено", "Документ"]
     weights = [6, 60, 34]
     if prescription:
         labels = ["№ п/п", "Описание, характер, конкретный вид нарушений", "Ссылки на требования",
                   "Предписываемые меры по устранению выявленного нарушения", "Срок выполнения до"]
         weights = [6, 32, 20, 28, 14]
+    if compact:
+        labels = ["Пункт акта", "Меры по устранению нарушения", "Срок выполнения до"]
+        weights = [12, 68, 20]
     cells = [[pdf.paragraph(label, "cell") for label in labels]]
+    point_sum = None
     for index, row in enumerate(rows, 1):
         values = [str(index), violation_description(row, prescription=prescription),
                   violation_document(row, prescription=prescription)]
         if prescription:
             values += [legacy(row, "Меры") if row.legacy_source else row.measures, format_date(row.deadline)]
+        if compact:
+            # R_263: ControlSource=НомПП, RunningSum=2 (1, 2 -> 1, 3).
+            if row.seq_no is not None:
+                point_sum = (point_sum or 0) + row.seq_no
+            values = [str(point_sum) if point_sum is not None else "", values[-2], values[-1]]
         cells.append([pdf.paragraph(value, "cell") for value in values])
     if len(cells) == 1:
         cells.append([pdf.paragraph(EMPTY, "cell") for _ in labels])
@@ -174,7 +189,7 @@ def add_violation_table(pdf, rows, *, prescription=False):
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eeeeee"))]))
 
 
-def document_header(pdf):
+def document_header(pdf, *, emblem=True):
     pdf.styles["body"].fontSize = 10.5
     pdf.styles["body"].leading = 13
     pdf.styles["body"].spaceAfter = 4
@@ -184,11 +199,12 @@ def document_header(pdf):
     pdf.styles["title"].leading = 16
     pdf.story.insert(2, pdf.paragraph("Телефон/факс: 8 (4742) 40-95-96 · E-mail: gasn@admlr.lipetsk.ru", "small"))
     # Тот же JPEG из Word/OLE-заголовка R_152 и R_284; без исполняемого OLE-контейнера.
-    pdf.story.insert(0, Image(str(Path(__file__).with_name("assets") / "lipetsk_legacy_emblem.jpg"),
-                              width=57 * 131 / 213, height=57, hAlign="CENTER"))
+    if emblem:
+        pdf.story.insert(0, Image(str(Path(__file__).with_name("assets") / "lipetsk_legacy_emblem.jpg"),
+                                  width=57 * 131 / 213, height=57, hAlign="CENTER"))
 
 
-def render_case_protocol(case):
+def render_case_protocol(case, *, old_form=False):
     pdf = PrintDocument(f"ПРОТОКОЛ № {case.protocol_no or '____'}\nоб административном правонарушении")
     document_header(pdf)
     act, inspector = case.inspection, case.inspector
@@ -218,34 +234,43 @@ def render_case_protocol(case):
     pdf.field("Адрес объекта", source_text(case, "АдресОбъекта", obj.address if obj else ""))
     decision, _ = decision_details(case)
     pdf.story.append(pdf.paragraph("На основании приказа " + order_reference(decision)))
-    if obj:
+    if obj and not old_form:
         pdf.story.append(pdf.paragraph(permit_details(obj)))
-    if act and legacy(act, "ПредстИспДок").casefold() == "да":
+    if not old_form and act and legacy(act, "ПредстИспДок").casefold() == "да":
         pdf.story.append(pdf.paragraph("Рассмотрев представленную исполнительную и производственную документацию "
             "по строительству (реконструкции) объекта капитального строительства, установлен факт события "
             "административного правонарушения."))
     else:
         pdf.story.append(pdf.paragraph("Установлен факт события административного правонарушения."))
     party = case_party(case)
-    if act and obj and party:
+    if not old_form and act and obj and party:
         contract = party_contract(act, party, getattr(obj, party.organization_field))
         if contract:
             pdf.story.append(pdf.paragraph(contract))
-    if act and legacy(act, "Деятельность"):
+    if not old_form and act and legacy(act, "Деятельность"):
         pdf.story.append(pdf.paragraph(legacy(act, "Деятельность")))
     pdf.story.append(pdf.paragraph("В результате проверки установлено(ы) нарушение(я):", "section"))
     add_violation_table(pdf, case_violations(case))
-    pdf.story.append(pdf.paragraph("В чем усматриваются признаки состава административного правонарушения, "
-        f"предусмотренного {case.article_koap or EMPTY} Кодекса Российской Федерации об административных правонарушениях."))
+    if old_form:
+        pdf.story.append(pdf.paragraph(f"В соответствии с {case.article_koap or EMPTY} Кодекса РФ об административных "
+            f"правонарушениях, за {case.facts or EMPTY} предусматривается административное наказание — "
+            f"{legacy(case, 'ВСоотвСКодексом') or EMPTY}"))
+    else:
+        pdf.story.append(pdf.paragraph("В чем усматриваются признаки состава административного правонарушения, "
+            f"предусмотренного {case.article_koap or EMPTY} Кодекса Российской Федерации об административных правонарушениях."))
     representative = legacy(case, "ОтвПредставит")
-    pdf.section("Объяснения физического лица или законного представителя юридического лица, в отношении которого "
-                "возбуждено дело, иные сведения, необходимые для разрешения дела", "\n".join([EMPTY] * 2))
+    explanation = "Объяснения физического лица или законного представителя юридического лица, в отношении которого " \
+                  "возбуждено дело, иные сведения, необходимые для разрешения дела"
+    if not old_form:
+        pdf.section(explanation, "\n".join([EMPTY] * 2))
     pdf.story.append(pdf.paragraph("Права и обязанности, предусмотренные статьями 24.2, 25.1 Кодекса РФ об "
         "административных правонарушениях, мне разъяснены и понятны. Я имею право: знакомиться с материалами дела, "
         "представлять доказательства, присутствовать при рассмотрении дела, выступать, давать объяснения, заявлять "
         "ходатайства и отводы, приносить жалобы на родном языке, пользоваться услугами переводчика, юридической "
         "помощью защитника, а также иными процессуальными правами в соответствии с настоящим Кодексом РФ."))
     pdf.field("Подпись", lines(EMPTY, representative))
+    if old_form:
+        pdf.section(explanation, "\n".join([EMPTY] * 2))
     pdf.field("С протоколом ознакомлен, копия протокола вручена (не вручена)", representative)
     pdf.field("Подпись", EMPTY)
     pdf.section("Объяснения и замечания по содержанию протокола", "Отсутствуют / прилагаются к протоколу " + EMPTY)
@@ -261,7 +286,7 @@ def render_case_protocol(case):
     return pdf.build()
 
 
-def render_case_prescription(case):
+def render_case_prescription(case, *, old_form=False):
     rows = case_violations(case, prescription=True)
     if not rows:
         raise ValueError("У дела нет нарушений с предписываемыми мерами")
@@ -269,13 +294,13 @@ def render_case_prescription(case):
     obj = act.object if act else None
     work = obj.work_type_raw.strip().casefold() if obj else ""
     kind = {"строительство": "СТРОИТЕЛЬСТВЕ", "реконструкция": "РЕКОНСТРУКЦИИ"}.get(work, "КАПИТАЛЬНОМ РЕМОНТЕ")
-    pdf = PrintDocument(f"ПРЕДПИСАНИЕ № {case.prescription_no or '____'}\nОБ УСТРАНЕНИИ НАРУШЕНИЙ "
-                        f"ПРИ {kind} ОБЪЕКТА КАПИТАЛЬНОГО СТРОИТЕЛЬСТВА")
-    document_header(pdf)
+    title = f"ПРЕДПИСАНИЕ № {case.prescription_no or '____'}\nОБ УСТРАНЕНИИ НАРУШЕНИЙ ПРИ {kind} ОБЪЕКТА КАПИТАЛЬНОГО СТРОИТЕЛЬСТВА"
+    pdf = PrintDocument(title)
+    document_header(pdf, emblem=not old_form)
     pdf.field("Номер дела", obj.case_number if obj else "")
     pdf.field("Экземпляр №", EMPTY)
     pdf.field("Дата", format_date(case.prescription_date))
-    pdf.field("Место составления", source_text(case, "МестоСоставления", act.place if act else ""))
+    pdf.field("Место составления", source_text(case, "Район" if old_form else "МестоСоставления", act.place if act else ""))
     recipient = source_text(case, "ЮрЛицоДатПод", case.legal_entity)
     pdf.field("Выдано", recipient)
     pdf.field("Адрес организации", legacy(case, "АдресОрг"))
@@ -285,23 +310,33 @@ def render_case_prescription(case):
     decision, number = decision_details(case)
     fallback_date = case_check_date(case) if case.legacy_source else (act.date_start if act else None)
     when = format_date(act.date_end if act and act.date_end else fallback_date)
-    pdf.story.append(pdf.paragraph(f"По результатам проведенной проверки на основании приказа {order_reference(decision)} "
-        f"составлен акт № {number or EMPTY} от {when or EMPTY} и установлено, что юридическим лицом "
-        "(индивидуальным предпринимателем):"))
-    pdf.story.append(pdf.paragraph(recipient))
-    pdf.field("ИНН", legacy(case, "ИНН"))
-    pdf.story.append(pdf.paragraph("допущены и предписываются к устранению следующие нарушения:", "section"))
-    add_violation_table(pdf, rows, prescription=True)
+    if old_form:
+        work = source_text(case, "ВидРаб", obj.work_type_raw if obj else "").casefold()
+        pdf.field("В отношении", {"строительство": "строительства", "реконструкция": "реконструкции"}.get(
+            work, "капитального ремонта"))
+        pdf.story.append(pdf.paragraph(f"По результатам проведенной проверки составлен акт № {number or EMPTY} "
+            f"от {when or EMPTY}, на основании которого предписываю:"))
+    else:
+        pdf.story.append(pdf.paragraph(f"По результатам проведенной проверки на основании приказа {order_reference(decision)} "
+            f"составлен акт № {number or EMPTY} от {when or EMPTY} и установлено, что юридическим лицом "
+            "(индивидуальным предпринимателем):"))
+        pdf.story.append(pdf.paragraph(recipient))
+        pdf.field("ИНН", legacy(case, "ИНН"))
+        pdf.story.append(pdf.paragraph("допущены и предписываются к устранению следующие нарушения:", "section"))
+    add_violation_table(pdf, rows, prescription=True, compact=old_form)
+    if old_form:
+        pdf.story.append(pdf.paragraph(PRESCRIPTION_RESTRICTION))
     pdf.story.append(pdf.paragraph("За неисполнение или ненадлежащее исполнение в срок настоящего предписания "
         "застройщик или заказчик либо лицо, осуществляющее строительство, несет административную ответственность, "
         "предусмотренную частью 6 статьи 19.5 Кодекса Российской Федерации об административных правонарушениях."))
-    pdf.story.append(pdf.paragraph(PRESCRIPTION_RESTRICTION))
+    if not old_form:
+        pdf.story.append(pdf.paragraph(PRESCRIPTION_RESTRICTION))
     pdf.story.append(pdf.paragraph(f"О выполнении настоящего предписания в срок до "
         f"{format_date(case.prescription_deadline) or EMPTY} уведомить Инспекцию государственного строительного "
         "надзора Липецкой области, расположенную по адресу: 398024, г. Липецк, ул. Доватора, 12-б."))
     signatures = [pdf.paragraph("Лицо, выдавшее предписание:", "section"), pdf.paragraph(lines(
         inspector.position if inspector else "", legacy(case, "Исполнит") or (inspector.full_name if inspector else ""), EMPTY))]
-    if act:
+    if act and not old_form:
         second = next((link.inspector for link in act.inspector_links.select_related("inspector").all()
                        if link.seq == 2), None)
         if second:
@@ -334,5 +369,9 @@ def render_resolution_record(case):
 def render_case_document(case, variant):
     if variant not in dict(case_print_options(case)):
         raise ValueError("Документ отсутствует у выбранного дела")
+    if variant == "protocol-legacy":
+        return render_case_protocol(case, old_form=True)
+    if variant == "prescription-legacy":
+        return render_case_prescription(case, old_form=True)
     return {"protocol": render_case_protocol, "prescription": render_case_prescription,
             "resolution": render_resolution_record}[variant](case)

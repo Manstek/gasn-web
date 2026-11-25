@@ -6,11 +6,12 @@ from django.contrib.auth.models import Permission
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
-from reportlab.platypus import Paragraph, Table
+from reportlab.platypus import Image, Paragraph, Table
+from .case_pdf import add_violation_table
 
 from core.models import ConstructionObject, District, Inspector
 from .act_pdf import PrintDocument
-from .case_pdf import (case_print_options, case_violations, protocol_date, render_case_document,
+from .case_pdf import (CASE_PRINT_FORMS, case_print_options, case_violations, protocol_date, render_case_document,
                        decision_details, render_case_prescription, render_case_protocol, render_resolution_record)
 from .models import AdminCase, Inspection, MandatoryRequirement, Violation
 
@@ -187,7 +188,7 @@ class CaseDocumentTests(TestCase):
         self.case.legal_entity = '<Лицо> & "Организация"'
         self.issue.wording = 'Нарушение <тега> & текста. ' * 600
         self.issue.save()
-        for key in ("protocol", "prescription", "resolution"):
+        for key in CASE_PRINT_FORMS:
             self.assertTrue(render_case_document(self.case, key).startswith(b"%PDF-"))
 
     def test_workplace_permissions_links_methods_and_missing_records(self):
@@ -200,7 +201,7 @@ class CaseDocumentTests(TestCase):
         self.assertNotContains(detail, url)
         self.assertContains(detail, reverse("workplace:case_pdf", args=(self.case.pk, "resolution")))
         self.grant("view_inspection", "view_violation")
-        for key in ("protocol", "prescription", "resolution"):
+        for key in CASE_PRINT_FORMS:
             target = reverse("workplace:case_pdf", args=(self.case.pk, key))
             response = self.client.get(target)
             self.assertEqual(response.status_code, 200)
@@ -217,5 +218,58 @@ class CaseDocumentTests(TestCase):
         self.grant("view_admincase")
         self.assertEqual(self.client.get(url).status_code, 403)
         self.grant("view_inspection", "view_violation")
-        self.assertEqual(self.client.get(url).status_code, 200)
-        self.assertEqual(self.client.post(url).status_code, 405)
+        for variant in CASE_PRINT_FORMS:
+            url = reverse("admin:inspections_admincase_document_pdf", args=(self.case.pk, variant))
+            self.assertEqual(self.client.get(url).status_code, 200)
+            self.assertEqual(self.client.post(url).status_code, 405)
+
+    def test_old_protocol_preserves_its_punishment_block_without_new_report_fields(self):
+        self.case.facts = "Исходный факт события"
+        self.case.legacy_extra["ВСоотвСКодексом"] = "предупреждение или штраф"
+        self.act.legacy_extra.update({"Деятельность": "Только новый протокол", "ПредстИспДок": "да"})
+        self.act.save()
+        text = self.text(lambda case: render_case_document(case, "protocol-legacy"))
+        for value in ("Исходный факт события", "предупреждение или штраф", "Приказ подрядчика",
+                      "Первый этаж Нарушение подрядчика", "ТР-1 Название нормы СП-1 п. 2"):
+            self.assertIn(value, text)
+        for value in ("Разрешение на строительство", "Только новый протокол", "Рассмотрев представленную"):
+            self.assertNotIn(value, text)
+        self.assertLess(text.index("Права и обязанности"), text.index("Объяснения физического лица"))
+        self.assertEqual(text.count("Представитель"), 2)
+
+    def test_old_prescription_uses_act_point_numbers_and_only_measures(self):
+        self.issue.seq_no = 9; self.issue.save()
+        self.case.legacy_extra["Район"] = "Исходный район"
+        text = self.text(lambda case: render_case_document(case, "prescription-legacy"))
+        for value in ("Исходный район", "ООО \"Адресат\"", "Пункт акта", "9", "Исходные меры", "10.02.2025"):
+            self.assertIn(value, text)
+        for value in ("Дополнение мер", "Нарушение подрядчика", "Закон о требовании", "Приказ подрядчика", "ИНН:"):
+            self.assertNotIn(value, text)
+        self.assertIn("составлен акт № 7-П от 12.01.2025", text)
+        self.assertLess(text.index("Согласно ч. 6 ст. 52"), text.index("За неисполнение"))
+        self.assertLess(text.index("За неисполнение"), text.index("О выполнении"))
+
+    def test_old_variants_share_availability_and_permissions(self):
+        options = dict(case_print_options(self.case))
+        self.assertIn("protocol-legacy", options)
+        self.assertIn("prescription-legacy", options)
+        self.case.inspection = None
+        options = dict(case_print_options(self.case))
+        self.assertNotIn("prescription-legacy", options)
+        self.assertTrue(render_case_document(self.case, "protocol-legacy").startswith(b"%PDF-"))
+        with self.assertRaises(ValueError):
+            render_case_document(self.case, "prescription-legacy")
+
+    def test_only_old_prescription_omits_emblem(self):
+        for variant in ("protocol", "protocol-legacy", "prescription", "prescription-legacy"):
+            with patch.object(PrintDocument, "build", lambda pdf: sum(isinstance(item, Image) for item in pdf.story)):
+                count = render_case_document(self.case, variant)
+            self.assertEqual(count, 0 if variant == "prescription-legacy" else 1)
+
+    def test_old_prescription_reproduces_access_running_sum_without_changing_points(self):
+        pdf = PrintDocument("Предписание")
+        add_violation_table(pdf, [self.issue, self.other_article], prescription=True, compact=True)
+        table = next(item for item in pdf.story if isinstance(item, Table))
+        self.assertEqual([row[0].getPlainText() for row in table._cellvalues[1:]], ["1", "3"])
+        self.other_article.refresh_from_db()
+        self.assertEqual(self.other_article.seq_no, 2)
