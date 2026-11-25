@@ -8,3 +8,8 @@ media/
 photo_store/
 staticfiles/
 import_reports/
+
+# Local backups contain private data and settings
+/backups/
+/gasn_backups/
+*.dump

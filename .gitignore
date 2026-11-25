@@ -21,3 +21,8 @@ venv/
 # IDE
 .idea/
 .vscode/
+
+# Local backups contain private data and settings
+/backups/
+/gasn_backups/
+*.dump
