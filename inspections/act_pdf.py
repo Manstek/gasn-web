@@ -77,7 +77,8 @@ def violation_group(violation):
 def party_options(inspection, violations, variant="act"):
     if variant == "act" and inspection.form not in FORMS:
         return []
-    if variant == "mandatory" and not any(legacy(inspection, k) for k in ("ОснованиеОбПрофВиз", "НомерПроручОПФ")):
+    if variant == "mandatory" and not (inspection.mandatory_basis or inspection.mandatory_assignment
+            or any(legacy(inspection, k) for k in ("ОснованиеОбПрофВиз", "НомерПроручОПФ"))):
         return []
     labels = {violation_group(v) for v in violations}
     slots = {participant.seq for participant in inspection.participants.all()}
@@ -144,8 +145,9 @@ def duration(inspection):
 
 
 def protocol_available(inspection):
-    return any(legacy(inspection, k) for k in ("НомПротОсмотр", "НомПротОсмотр2", "ДатНачОсмотр",
-                                                "ДатНачОсмотр2", "ДатОкончОсмотр", "ДатаОкончОсмотр2"))
+    return bool(inspection.protocol_number or inspection.observation_start or inspection.observation_end
+        or any(legacy(inspection, k) for k in ("НомПротОсмотр", "НомПротОсмотр2", "ДатНачОсмотр",
+                                                "ДатНачОсмотр2", "ДатОкончОсмотр", "ДатаОкончОсмотр2")))
 
 
 def control_actions(inspection, documentary):
@@ -163,6 +165,11 @@ def control_actions(inspection, documentary):
     for label, field, start, end, outcome in groups:
         values = [legacy(inspection, field), legacy_date(inspection, start, time=True),
                   legacy_date(inspection, end, time=True), legacy(inspection, outcome)]
+        if field == "Осмотр" and (inspection.protocol_number or inspection.observation_start or inspection.observation_end):
+            values = [f"Протокол № {inspection.protocol_number}" if inspection.protocol_number else values[0],
+                      format_date(inspection.observation_start, time=True) or values[1],
+                      format_date(inspection.observation_end, time=True) or values[2],
+                      inspection.observation_result or values[3]]
         if any(values):
             result.append(label + ": " + " · ".join(filter(None, values)))
     if not documentary and legacy_date(inspection, "ДатНачОсмотр2", time=True):
@@ -387,7 +394,8 @@ def render_act(inspection, party, violations, variant="act"):
         add_signatures(pdf, inspectors, representative_name)
         return pdf.build()
     pdf.add_registry(registry_number, link)
-    basis = lines(legacy(inspection, "ОснованиеОбПрофВиз"), legacy(inspection, "НомерПроручОПФ")) if mandatory else decision
+    basis = lines(inspection.mandatory_basis or legacy(inspection, "ОснованиеОбПрофВиз"),
+                  inspection.mandatory_assignment or legacy(inspection, "НомерПроручОПФ")) if mandatory else decision
     section("1. Основание обязательного профилактического визита" if mandatory else "1. Решение о проведении проверки",
             lines(basis, f"Дата решения: {decision_date}" if decision_date and not mandatory else ""))
     section("2. Вид государственного надзора и предмет проверки",
@@ -407,12 +415,15 @@ def render_act(inspection, party, violations, variant="act"):
         f"ИНН {organization.inn}" if organization and organization.inn else "",
         f"Представитель: {representative_name}" if representative_name else "",
     ))
+    interaction = (inspection.mandatory_interaction_duration if mandatory else "") or legacy(inspection, "СрокВзаимод")
+    pause_reason = (inspection.mandatory_suspension_reason if mandatory else "") or legacy(inspection, "ПричинаПриост")
+    pause_start = (format_date(inspection.mandatory_suspended_from, time=True) if mandatory else "") or legacy_date(inspection, "ДатаНачПриост", time=True)
+    pause_end = (format_date(inspection.mandatory_suspended_until, time=True) if mandatory else "") or legacy_date(inspection, "ДатаОконПриост", time=True)
     section("8. Сроки обязательного профилактического визита" if mandatory else "8. Сроки проведения проверки", lines(
         duration(inspection),
-        f"Продолжительность взаимодействия: {legacy(inspection, 'СрокВзаимод')}" if legacy(inspection, "СрокВзаимод") else "",
-        f"Причина приостановления: {legacy(inspection, 'ПричинаПриост')}" if legacy(inspection, "ПричинаПриост") else "",
-        f"Период приостановления: {legacy_date(inspection, 'ДатаНачПриост', time=True) or EMPTY} - "
-        f"{legacy_date(inspection, 'ДатаОконПриост', time=True) or EMPTY}" if legacy(inspection, "ПричинаПриост") else "",
+        f"Продолжительность взаимодействия: {interaction}" if interaction else "",
+        f"Причина приостановления: {pause_reason}" if pause_reason else "",
+        f"Период приостановления: {pause_start or EMPTY} - {pause_end or EMPTY}" if pause_reason else "",
     ))
     section("9. Контрольные действия", control_actions(inspection, documentary))
     result_section = 11
@@ -429,14 +440,22 @@ def render_act(inspection, party, violations, variant="act"):
             legacy(inspection, k) for k in ("ИмеющДок", "ПредстДок", "МежведДок", "ИныеДок", "ПредстДокум")
         )))
     activity = "обязательного профилактического визита" if mandatory else "проверки"
+    documentation = legacy(inspection, "ПредстИспДок").casefold() == "да"
+    if mandatory and inspection.mandatory_documentation is not None:
+        documentation = inspection.mandatory_documentation
+    photography = inspection.mandatory_photography
+    if photography is None:
+        # Исторический R_001 содержал этот абзац без условия. Для новых
+        # записей факт фотосъёмки должен быть явно указан человеком.
+        photography = bool(inspection.legacy_source or inspection.legacy_extra)
     section(f"{result_section}. Результаты проверки", lines(
             f"В ходе {activity} представлена производственная и исполнительная документация "
             "по строительству (реконструкции) объекта капитального строительства."
-            if (documentary or mandatory) and legacy(inspection, "ПредстИспДок").casefold() == "да" else "",
-            "Произведён осмотр объекта, в ходе которого велась фотосъёмка." if mandatory else "",
+            if (documentary or mandatory) and documentation else "",
+            "Произведён осмотр объекта, в ходе которого велась фотосъёмка." if mandatory and photography else "",
             permit_details(obj) if documentary or mandatory else "",
             party_contract(inspection, party, organization) if mandatory else "",
-            legacy(inspection, "Деятельность") if mandatory else "",
+            (inspection.mandatory_activity or legacy(inspection, "Деятельность")) if mandatory else "",
             inspection.result, inspection.works_on_day, inspection.text,
             inspection.no_violations, inspection.unfulfilled_prescription, inspection.proposals,
             legacy(inspection, "ФактУстрНаруш"), legacy(inspection, "ПричинаОтказа")))
@@ -444,7 +463,8 @@ def render_act(inspection, party, violations, variant="act"):
     if unresolved_count:
         story.append(paragraph(f"Нарушения без однозначного контролируемого лица требуют сверки: {unresolved_count}.",
                                "small"))
-    section(f"{result_section + 1}. Приложения к акту", legacy(inspection, "ПрилагДокум"))
+    section(f"{result_section + 1}. Приложения к акту",
+            (inspection.mandatory_attachments if mandatory else "") or legacy(inspection, "ПрилагДокум"))
     add_signatures(pdf, inspectors, representative_name)
     if variant in ("act", "mandatory"):
         story.append(KeepTogether([
@@ -471,30 +491,31 @@ def add_signatures(pdf, inspectors, representative_name):
 
 def render_protocol(inspection):
     second = bool(legacy(inspection, "ДатаОкончОсмотр2"))
-    number = legacy(inspection, "НомПротОсмотр2") or legacy(inspection, "НомПротОсмотр")
+    number = inspection.protocol_number or legacy(inspection, "НомПротОсмотр2") or legacy(inspection, "НомПротОсмотр")
     start = "ДатНачОсмотр2" if second else "ДатНачОсмотр"
     end = "ДатаОкончОсмотр2" if second else "ДатОкончОсмотр"
     obj = inspection.object
     pdf = PrintDocument(f"ПРОТОКОЛ ОСМОТРА № {number or '____'}")
-    pdf.field("Место составления", inspection.district.name if inspection.district else inspection.place)
-    pdf.field("Дата и время составления", legacy_date(inspection, end, time=True))
+    pdf.field("Место составления", inspection.protocol_place or (inspection.district.name if inspection.district else inspection.place))
+    pdf.field("Дата и время составления", format_date(inspection.protocol_date or inspection.observation_end, time=True)
+              or legacy_date(inspection, end, time=True))
     pdf.field("Номер дела", obj.case_number if obj else "")
     inspectors = inspector_names(inspection)
     pdf.section("Должностные лица", lines(*inspectors))
     pdf.section("Объект и место осмотра", lines(obj.name, obj.address) if obj else "")
     pdf.section("Сроки осмотра", lines(
-        f"Начало: {legacy_date(inspection, start, time=True) or EMPTY}",
-        f"Окончание: {legacy_date(inspection, end, time=True) or EMPTY}",
+        f"Начало: {format_date(inspection.observation_start, time=True) or legacy_date(inspection, start, time=True) or EMPTY}",
+        f"Окончание: {format_date(inspection.observation_end, time=True) or legacy_date(inspection, end, time=True) or EMPTY}",
     ))
     roles = {seq: party.label for party in PARTIES for seq in (REPRESENTATIVE_SEQUENCES[party.key],)}
     representatives = [(roles[p.seq], ", ".join(filter(None, (p.full_name, p.position))))
                        for p in inspection.participants.all() if p.seq in roles and (p.full_name or p.position)]
     pdf.section("В присутствии", lines(*(f"{role}: {name}" for role, name in representatives)))
-    video = legacy(inspection, "ВидеоОсмтр2") or legacy(inspection, "ВидеоОпрос")
+    video = inspection.observation_video or legacy(inspection, "ВидеоОсмтр2") or legacy(inspection, "ВидеоОпрос")
     if video:
         pdf.field("Применение видеозаписи", video)
-    pdf.section("В результате осмотра установлено", inspection.text or legacy(inspection, "РезультатОсмотра"))
-    pdf.section("Приложения к протоколу", legacy(inspection, "ПрилОсмотр2") or legacy(inspection, "ПрилПротОпрос"))
+    pdf.section("В результате осмотра установлено", inspection.observation_result or inspection.text or legacy(inspection, "РезультатОсмотра"))
+    pdf.section("Приложения к протоколу", inspection.observation_attachments or legacy(inspection, "ПрилОсмотр2") or legacy(inspection, "ПрилПротОпрос"))
     pdf.section("Подписи должностных лиц", lines(*(f"{name}  {EMPTY}" for name in inspectors)))
     pdf.section("С протоколом ознакомлен(а), экземпляр получил(а)",
                 lines(*(f"{name}\nДата __________     Подпись {EMPTY}" for _, name in representatives)))

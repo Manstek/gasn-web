@@ -1,7 +1,7 @@
 from django.contrib.auth import views as auth_views
 from django.urls import path
 
-from . import letter_views, log_views, object_views, photo_views, registry_views, template_views, views
+from . import letter_views, log_views, object_views, photo_views, registry_views, special_views, template_views, views
 
 app_name = "workplace"
 urlpatterns = [
@@ -21,6 +21,10 @@ urlpatterns = [
     path("inspections/", views.inspections, name="inspections"),
     path("inspections/<int:pk>/", views.inspection_detail, name="inspection"),
     path("inspections/<int:pk>/edit/", views.inspection_edit, name="inspection_edit"),
+    path("inspections/<int:pk>/protocol-details/", special_views.special_details,
+         {"kind": "protocol"}, name="protocol_details"),
+    path("inspections/<int:pk>/mandatory-details/", special_views.special_details,
+         {"kind": "mandatory"}, name="mandatory_details"),
     path("inspections/<int:pk>/participants/new/", views.participant_create, name="participant_create"),
     path("participants/<int:pk>/edit/", views.participant_edit, name="participant_edit"),
     path("inspections/<int:pk>/violations/new/", views.violation_create, name="violation_create"),

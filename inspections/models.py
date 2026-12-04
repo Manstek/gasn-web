@@ -115,6 +115,25 @@ class Inspection(LegacyMixin):
     place = models.CharField("место составления", max_length=150, blank=True)
     documentary_address = models.CharField("место проведения документарной проверки", max_length=600, blank=True,
         help_text="Адрес проведения документарной проверки для пункта 6 акта. Не путать с местом составления.")
+    protocol_number = models.CharField("номер протокола осмотра", max_length=100, blank=True)
+    protocol_place = models.CharField("место составления протокола осмотра", max_length=600, blank=True)
+    protocol_date = models.DateTimeField("дата и время составления протокола осмотра", null=True, blank=True,
+        help_text="Если не указаны, в PDF используется окончание осмотра.")
+    observation_start = models.DateTimeField("начало осмотра", null=True, blank=True)
+    observation_end = models.DateTimeField("окончание осмотра", null=True, blank=True)
+    observation_result = models.TextField("результат осмотра", blank=True)
+    observation_video = models.TextField("применение видеозаписи при осмотре", blank=True)
+    observation_attachments = models.TextField("приложения к протоколу осмотра", blank=True)
+    mandatory_basis = models.TextField("основание обязательного профвизита", blank=True)
+    mandatory_assignment = models.CharField("номер и дата поручения об обязательном профвизите", max_length=250, blank=True)
+    mandatory_activity = models.TextField("деятельность при обязательном профвизите", blank=True)
+    mandatory_documentation = models.BooleanField("представлена производственная и исполнительная документация", null=True, blank=True)
+    mandatory_photography = models.BooleanField("при обязательном профвизите проводилась фотосъёмка", null=True, blank=True)
+    mandatory_interaction_duration = models.CharField("продолжительность взаимодействия при профвизите", max_length=150, blank=True)
+    mandatory_suspension_reason = models.TextField("причина приостановления профвизита", blank=True)
+    mandatory_suspended_from = models.DateTimeField("начало приостановления профвизита", null=True, blank=True)
+    mandatory_suspended_until = models.DateTimeField("окончание приостановления профвизита", null=True, blank=True)
+    mandatory_attachments = models.TextField("приложения к акту обязательного профвизита", blank=True)
     work_type = models.CharField("вид работ", max_length=50, blank=True)
 
     inspectors = models.ManyToManyField(Inspector, verbose_name="проверяющие", through="InspectionInspector",

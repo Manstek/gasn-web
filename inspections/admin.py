@@ -201,6 +201,13 @@ class InspectionAdmin(JournalAdminMixin, admin.ModelAdmin):
         ("Содержание акта", {"fields": ("subject", "order", "works_on_day", "text", "no_violations",
                                         "unfulfilled_prescription", "proposals", "result",
                                         "prescription_deadline")}),
+        ("Протокол осмотра", {"classes": ("collapse",), "fields": (
+            "protocol_number", "protocol_place", "protocol_date", "observation_start", "observation_end",
+            "observation_result", "observation_video", "observation_attachments")}),
+        ("Обязательный профвизит", {"classes": ("collapse",), "fields": (
+            "mandatory_basis", "mandatory_assignment", "mandatory_activity", "mandatory_documentation",
+            "mandatory_photography", "mandatory_interaction_duration", "mandatory_suspension_reason",
+            "mandatory_suspended_from", "mandatory_suspended_until", "mandatory_attachments")}),
         ("Прочее", {"classes": ("collapse",), "fields": ("time_spent", "erknm_code", "qr_code", "notes")}),
         ("Печатные формы", {"fields": ("act_pdf_links", "protocol_pdf_link")}),
         ("Старая база", {"classes": ("collapse",), "fields": ("legacy_code_offset",) + LEGACY_FIELDS}),
