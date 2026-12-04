@@ -1,0 +1,11 @@
+{% extends 'workplace/base.html' %}{% block content %}
+<a class="back" href="{{ cancel_url }}">← Назад к записи</a>
+<div class="page-heading"><div><h1>{{ title }}</h1><p class="muted">{{ subtitle }}</p></div></div>
+<form method="post" enctype="multipart/form-data" class="panel edit-form">{% csrf_token %}
+<p>Оригиналы сохраняются без изменения. Повторная загрузка того же файла не создаёт дубликат.</p>
+{% if check %}<p>Фотографии появятся в проверке{% if access_objects and check.object_id %} и её объекте{% endif %}. При выборе нарушения они также будут связаны с ним.</p>{% endif %}
+{{ form.non_field_errors }}
+{% if form.errors %}<div class="notice error" role="alert">Фотографии не сохранены. Исправьте ошибки и выберите файлы заново.</div>{% endif %}
+{% for field in form %}<div class="field">{{ field.label_tag }}{{ field }}{% if field.help_text %}<small class="hint">{{ field.help_text }}</small>{% endif %}{{ field.errors }}</div>{% endfor %}
+<div class="form-actions"><button class="button primary" type="submit">Загрузить фотографии</button><a class="button" href="{{ cancel_url }}">Отмена</a></div>
+</form>{% endblock %}

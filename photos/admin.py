@@ -87,7 +87,6 @@ class PhotoAdmin(admin.ModelAdmin):
             handle = photo_path(obj.sha256, obj.format).open("rb")
         except (OSError, ValueError) as exc:
             raise Http404 from exc
-        content_type = "image/jpeg" if obj.format == Photo.Format.JPEG else "image/bmp"
-        response = FileResponse(handle, content_type=content_type)
+        response = FileResponse(handle, content_type=obj.content_type)
         response["X-Content-Type-Options"] = "nosniff"
         return response

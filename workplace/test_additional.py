@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from core.models import ConstructionObject, District, Expertise, Inspector, Organization
 from correspondence.models import LetterTemplate, OutgoingLetter
-from inspections.journal_pdf import conclusion_rows, inspection_rows, unpaid_fine_rows, unarchived_rows
+from inspections.journal_pdf import conclusion_rows, inspection_rows, outgoing_rows, resolution_rows, unpaid_fine_rows, unarchived_rows
 from inspections.models import AdminCase, Inspection, InspectionInspector, Notice, Refusal, Suspension
 from .forms import ObjectForm
 from .object_forms import ObjectDetailsForm
@@ -270,3 +270,36 @@ class AdditionalWorkplaceTests(TestCase):
         self.grant("change_notice")
         self.assertEqual(self.client.post(self.url("log_edit", "notices", record.pk), {"object": "9999"}).status_code, 302)
         record.refresh_from_db(); self.assertEqual(record.object, self.obj)
+
+    def test_working_log_keeps_object_when_creating_from_filtered_list(self):
+        self.grant("view_constructionobject")
+        for key, name in (("notices", "notice"), ("suspensions", "suspension"), ("refusals", "refusal")):
+            with self.subTest(key=key):
+                self.grant("view_" + name, "add_" + name)
+                create = self.url("log_create", key) + f"?object={self.obj.pk}"
+                response = self.client.get(self.url("log", key), {"scope": "all", "object": self.obj.pk})
+                self.assertContains(response, f'href="{create}"')
+                response = self.client.get(create)
+                self.assertEqual(response.context["form"].initial["object"], self.obj)
+                self.assertEqual(response.context["cancel_url"],
+                                 self.url("log", key) + f"?scope=all&object={self.obj.pk}")
+                response = self.client.get(self.url("log", key))
+                self.assertNotContains(response, create)
+
+    def test_journal_executor_falls_back_to_full_name_and_keeps_source_priority(self):
+        self.letter.date = date(2025, 1, 20)
+        self.letter.executor = self.inspector
+        self.letter.save()
+        case = AdminCase.objects.create(inspection=self.check, inspector=self.inspector,
+                                       resolution_no="QA-RES", resolution_date=date(2025, 1, 20))
+        def executors():
+            return (list(outgoing_rows(OutgoingLetter.objects.filter(pk=self.letter.pk), date(2025, 1, 1), date(2025, 12, 31)))[0][-1],
+                    list(resolution_rows(AdminCase.objects.filter(pk=case.pk), date(2025, 1, 1), date(2025, 12, 31)))[0][-1])
+        self.assertEqual(executors(), (self.inspector.full_name,) * 2)
+        self.inspector.short_name = "Иванов"
+        self.inspector.save(update_fields=["short_name"])
+        self.assertEqual(executors(), ("Иванов", "Иванов"))
+        for record in (self.letter, case):
+            record.legacy_extra = {"Исполнит": "Подпись из Access"}
+            record.save(update_fields=["legacy_extra"])
+        self.assertEqual(executors(), ("Подпись из Access",) * 2)

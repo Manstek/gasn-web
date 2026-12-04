@@ -69,6 +69,8 @@ def log_list(request, key):
     qs = log_queryset(model).order_by(F(dates[0]).desc(nulls_last=True), "-pk")
     if form.is_valid():
         cleaned = form.cleaned_data
+        if cleaned.get("object") and data["access_objects"]:
+            data["selected_object"] = cleaned["object"]
         if cleaned["scope"] == "mine":
             qs = qs.filter(**{inspector_field: data["profile"]}) if data["profile"] else qs.none()
         if cleaned.get("inspector"):
@@ -122,4 +124,6 @@ def log_edit(request, key, pk=None):
         messages.success(request, "Запись журнала сохранена.")
         return redirect("workplace:log_record", key=key, pk=record.pk)
     cancel = reverse("workplace:log_record", args=[key, pk]) if pk else reverse("workplace:log", args=[key])
+    if not pk and initial.get("object"):
+        cancel += f'?scope=all&object={initial["object"].pk}'
     return render(request, "workplace/form.html", {**data, "form": form, "title": title + (" — изменить запись" if pk else " — новая запись"), "cancel_url": cancel})

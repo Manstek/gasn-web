@@ -9,6 +9,13 @@ def can_view(user, model):
     return user.has_perm(f"{app}.view_{name}") or user.has_perm(f"{app}.change_{name}")
 
 
+def can_upload_photos(user, model):
+    app, name = model.split(".")
+    return (can_view(user, model) and can_view(user, "photos.photo")
+            and user.has_perm(f"{app}.change_{name}")
+            and user.has_perm("photos.add_photo") and user.has_perm("photos.add_photolink"))
+
+
 def require_access(*models, action=None):
     def decorate(view):
         @login_required

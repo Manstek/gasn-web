@@ -9,7 +9,7 @@ from django.conf import settings
 
 
 def photo_path(digest, extension):
-    if not re.fullmatch(r"[a-f0-9]{64}", digest) or extension not in {"jpg", "bmp"}:
+    if not re.fullmatch(r"[a-f0-9]{64}", digest) or extension not in {"jpg", "bmp", "png"}:
         raise ValueError("Некорректное имя файла фотографии")
     return Path(settings.PHOTO_ROOT) / digest[:2] / f"{digest}.{extension}"
 

@@ -6,6 +6,7 @@ class Photo(models.Model):
     class Format(models.TextChoices):
         JPEG = "jpg", "JPEG"
         BMP = "bmp", "BMP"
+        PNG = "png", "PNG"
 
     sha256 = models.CharField("SHA-256 файла", max_length=64, unique=True)
     format = models.CharField("формат", max_length=3, choices=Format.choices)
@@ -17,6 +18,10 @@ class Photo(models.Model):
 
     def __str__(self):
         return f"Фотография {self.pk}"
+
+    @property
+    def content_type(self):
+        return {"jpg": "image/jpeg", "bmp": "image/bmp", "png": "image/png"}[self.format]
 
 
 class PhotoLink(models.Model):

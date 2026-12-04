@@ -21,7 +21,7 @@ from photos.models import Photo
 from photos.storage import photo_path
 
 from .forms import InspectionForm, ObjectForm, ParticipantForm, PermitForm, RecordFilter, ViolationForm
-from .permissions import can_view, require_access
+from .permissions import can_upload_photos, can_view, require_access
 from .report_forms import REPORT_NOTES, WorkJournalPeriod
 from .object_forms import OBJECT_DETAIL_GROUPS
 
@@ -161,6 +161,8 @@ def object_detail(request, pk):
         "district", "inspector", "department", "kind", "developer", "customer", "contractor", "contractor2", "contractor3", "designer"
     ).prefetch_related("permits", "expertises"), pk=pk)
     data = context(request, nav="objects", obj=obj)
+    if can_upload_photos(request.user, "core.constructionobject"):
+        data["photo_upload_url"] = reverse("workplace:object_photo_upload", args=[pk])
     def display(value):
         if isinstance(value, bool):
             return "Да" if value else "Нет"
@@ -244,6 +246,8 @@ def inspections(request):
 def inspection_detail(request, pk):
     check = get_object_or_404(inspection_queryset().prefetch_related("participants__organization"), pk=pk)
     data = context(request, nav="inspections", check=check)
+    if can_upload_photos(request.user, "inspections.inspection"):
+        data["photo_upload_url"] = reverse("workplace:inspection_photo_upload", args=[pk])
     issues = list(check.violations.order_by("seq_no", "pk")) if data["access_violations"] else []
     data["issues"] = issues
     data["print_forms"] = [
@@ -431,7 +435,7 @@ def photo_file(request, pk):
         handle = photo_path(photo.sha256, photo.format).open("rb")
     except (OSError, ValueError) as exc:
         raise Http404 from exc
-    response = FileResponse(handle, content_type="image/jpeg" if photo.format == Photo.Format.JPEG else "image/bmp")
+    response = FileResponse(handle, content_type=photo.content_type)
     response["X-Content-Type-Options"] = "nosniff"
     return response
 

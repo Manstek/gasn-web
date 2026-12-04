@@ -30,7 +30,7 @@ def outgoing_rows(queryset, start, end):
     for letter in letters:
         yield (letter.number, format_date(letter.date), letter.text or letter.subject,
                letter.addressee, letter.addressee_position, letter.reply_note or letter.reply_reference,
-               legacy(letter, "Исполнит") or (letter.executor.short_name if letter.executor else ""))
+               legacy(letter, "Исполнит") or ((letter.executor.short_name or letter.executor.full_name) if letter.executor else ""))
 
 
 def resolution_rows(queryset, start, end):
@@ -46,7 +46,7 @@ def resolution_rows(queryset, start, end):
             continue
         yield (case.resolution_no, format_date(case.resolution_date), legacy(case, "ВходПисьмо"),
                case.legal_entity or legacy(case, "ДолжЛицо"),
-               legacy(case, "Исполнит") or (case.inspector.short_name if case.inspector else ""))
+               legacy(case, "Исполнит") or ((case.inspector.short_name or case.inspector.full_name) if case.inspector else ""))
 
 
 def case_in_source_period(case):

@@ -1,5 +1,6 @@
 """Сквозной сценарий на новых записях, без полей снимка Access."""
 from unittest.mock import patch
+from tempfile import TemporaryDirectory
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
@@ -11,6 +12,8 @@ from correspondence.models import LetterTemplate, OutgoingLetter
 from inspections.act_pdf import PrintDocument
 from inspections.models import AdminCase, Inspection, Violation
 from inspections.test_case_pdf import story_text
+from photos.models import Photo, PhotoLink
+from workplace.test_photos import image_file
 
 
 class InspectorWorkflowTests(TestCase):
@@ -81,6 +84,20 @@ class InspectorWorkflowTests(TestCase):
 
     def test_new_object_to_documents_to_template_letter(self):
         obj, check, issue, case = self.create_chain()
+        self.user.user_permissions.add(*Permission.objects.filter(
+            content_type__app_label="photos", codename__in=["view_photo", "add_photo", "add_photolink"]))
+        with TemporaryDirectory() as photo_root, self.settings(PHOTO_ROOT=photo_root):
+            for _ in range(2):
+                self.post("inspection_photo_upload", {"files": [image_file()], "violation": issue.pk}, check.pk)
+            self.assertEqual(Photo.objects.count(), 1)
+            self.assertEqual(PhotoLink.objects.count(), 3)
+            photo = Photo.objects.get()
+            response = self.client.get(self.url("photo", photo.pk))
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(b"".join(response.streaming_content).startswith(b"\x89PNG"))
+            self.assertContains(self.client.get(self.url("object", obj.pk)), "Открыть фотографию 1")
+            self.assertContains(self.client.get(self.url("inspection", check.pk)), "Открыть фотографию 1")
+            self.assertContains(self.client.get(self.url("violation_edit", issue.pk)), "Открыть фотографию 1")
         self.assertContains(self.client.get(self.url("objects")), "QA-41")
         self.assertContains(self.client.get(self.url("inspections") + "?timing=all"), "41")
         act = self.printed(self.url("act_pdf", check.pk, "act", "contractor"))
