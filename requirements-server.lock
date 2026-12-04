@@ -1,0 +1,11 @@
+# Linux/Python 3.12: версии, проверенные серверным комплектом 04.12.2026.
+asgiref==3.13.0
+charset-normalizer==3.5.3
+Django==5.2.20
+gunicorn==27.0.1
+pillow==13.0.0
+psycopg==3.2.13
+psycopg-binary==3.2.13
+reportlab==4.5.1
+sqlparse==0.6.1
+typing_extensions==4.16.0

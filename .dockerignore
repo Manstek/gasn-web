@@ -4,6 +4,8 @@ __pycache__/
 *.py[cod]
 .git/
 .env
+.env.*
+deploy/lan/certs/
 media/
 photo_store/
 staticfiles/

@@ -1,0 +1,3 @@
+-c requirements-server.lock
+-r requirements.txt
+gunicorn==27.0.1

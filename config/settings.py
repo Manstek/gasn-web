@@ -17,7 +17,8 @@ def _load_dotenv(path):
         os.environ.setdefault(key.strip(), value.strip())
 
 
-_load_dotenv(BASE_DIR / ".env")
+if os.environ.get("GASN_LOAD_DOTENV", "1") == "1":
+    _load_dotenv(BASE_DIR / ".env")
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "dev-only-change-me")
 DEBUG = os.environ.get("DJANGO_DEBUG", "1") == "1"

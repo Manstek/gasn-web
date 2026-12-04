@@ -13,6 +13,10 @@ venv/
 
 # Секреты
 .env
+.env.lan
+.env.lan.*
+!.env.lan.example
+/deploy/lan/certs/
 
 # Дамп старой базы и фото в репозиторий не кладём (лежат на общем диске)
 /legacy_dump/
