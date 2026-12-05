@@ -15,3 +15,7 @@ import_reports/
 /backups/
 /gasn_backups/
 *.dump
+*.bak
+*.tar
+*.tar.gz
+/dist/

@@ -30,3 +30,5 @@ venv/
 /backups/
 /gasn_backups/
 *.dump
+*.bak
+/dist/
