@@ -81,6 +81,19 @@ button,a,input,select,textarea {
 }
 .shell {
   margin-left:242px;
+  display:flex;
+  flex-direction:column;
+  min-height:100vh;
+}
+.shell>main {
+  flex:1;
+  width:100%;
+}
+.site-footer {
+  padding:16px;
+  text-align:center;
+  font-size:12px;
+  color:var(--muted);
 }
 .shell.guest {
   margin:0;

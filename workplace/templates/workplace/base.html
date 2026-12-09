@@ -1,7 +1,7 @@
 {% load static %}<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{% block title %}{{ title|default:"Рабочее место" }}{% endblock %} · ГАСН</title>
-<link rel="stylesheet" href="{% static 'workplace/workplace.css' %}">
+<link rel="stylesheet" href="{% static 'workplace/workplace.css' %}?v=20261209-footer">
 <link rel="icon" href="{% static 'workplace/favicon.svg' %}" type="image/svg+xml">
 <script src="{% static 'workplace/workplace.js' %}" defer></script></head>
 <body>
@@ -23,4 +23,5 @@
 <div class="shell {% if not user.is_authenticated %}guest{% endif %}">
 <header class="topbar"><span>Государственный строительный надзор</span>{% if user.is_authenticated %}<div class="account"><span>{{ profile.full_name|default:user.get_full_name|default:user.username }}</span><form method="post" action="{% url 'workplace:logout' %}">{% csrf_token %}<button class="text-button">Выйти</button></form></div>{% endif %}</header>
 <main id="main">{% for message in messages %}<div class="notice" role="status">{{ message }}</div>{% endfor %}{% block content %}{% endblock %}</main>
+<footer class="site-footer">Разработка — <a href="https://imayagency.ru/" target="_blank" rel="noopener noreferrer">imayagency.ru</a></footer>
 </div></body></html>
