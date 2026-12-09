@@ -1,0 +1,59 @@
+{
+  "object-form.jpg": {
+    "crop": {
+      "x": 266,
+      "y": 143,
+      "width": 970,
+      "height": 433
+    },
+    "width": 6.5
+  },
+  "admin-user-add.jpg": {
+    "crop": {
+      "height": 721,
+      "width": 966,
+      "x": 299,
+      "y": 91
+    },
+    "width": 6.5
+  },
+  "admin-user-permissions.jpg": {
+    "crop": {
+      "height": 665,
+      "width": 886,
+      "x": 339,
+      "y": 607
+    },
+    "width": 6.5
+  },
+  "admin-group.jpg": {
+    "crop": {
+      "height": 721,
+      "width": 966,
+      "x": 299,
+      "y": 91
+    },
+    "width": 6.5
+  },
+  "admin-inspector.jpg": {
+    "crop": {
+      "x": 331,
+      "y": 107,
+      "width": 900,
+      "height": 597
+    },
+    "width": 6.5
+  },
+  "login.jpg": {
+    "crop": {
+      "height": 450.25,
+      "width": 484,
+      "x": 390.5,
+      "y": 162
+    },
+    "width": 4
+  },
+  "dashboard.jpg": {
+    "width": 6.5
+  }
+}

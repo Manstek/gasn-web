@@ -1,8 +1,10 @@
 from pathlib import Path
 import re
+import json
+from PIL import Image
 from docx import Document
 from docx.shared import Inches, Pt, RGBColor
-from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.text import WD_ALIGN_PARAGRAPH, WD_TAB_ALIGNMENT, WD_TAB_LEADER
 from docx.enum.table import WD_TABLE_ALIGNMENT, WD_CELL_VERTICAL_ALIGNMENT
 from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
@@ -13,7 +15,35 @@ out = root.parent / 'Документация ГАСН'
 out.mkdir(exist_ok=True)
 assets = root
 source=(root/'USER_GUIDE.md').read_text(encoding='utf-8')
+screenshots = json.loads((Path(__file__).parent / 'screenshots.json').read_text(encoding='utf-8'))
 doc=Document()
+bookmark_id = 0
+
+
+def bookmark(paragraph, name):
+    global bookmark_id
+    bookmark_id += 1
+    start = OxmlElement('w:bookmarkStart')
+    start.set(qn('w:id'), str(bookmark_id))
+    start.set(qn('w:name'), name)
+    end = OxmlElement('w:bookmarkEnd')
+    end.set(qn('w:id'), str(bookmark_id))
+    paragraph._p.append(start)
+    paragraph._p.append(end)
+
+
+def internal_link(paragraph, text, anchor):
+    link = OxmlElement('w:hyperlink')
+    link.set(qn('w:anchor'), anchor)
+    link.set(qn('w:history'), '1')
+    run = OxmlElement('w:r')
+    properties = OxmlElement('w:rPr')
+    color = OxmlElement('w:color'); color.set(qn('w:val'), '0563C1')
+    underline = OxmlElement('w:u'); underline.set(qn('w:val'), 'single')
+    properties.extend([color, underline]); run.append(properties)
+    value = OxmlElement('w:t'); value.text = text; run.append(value)
+    link.append(run); paragraph._p.append(link)
+
 sec=doc.sections[0]
 sec.page_width=Inches(8.5); sec.page_height=Inches(11)
 sec.top_margin=sec.bottom_margin=sec.left_margin=sec.right_margin=Inches(1)
@@ -36,6 +66,8 @@ doc.styles['Title'].font.size=Pt(18); doc.styles['Title'].font.bold=True
 for name in ['Caption','Header','Footer']: doc.styles[name].font.size=Pt(10)
 header=sec.header.paragraphs[0]; header.text='ГАСН. Руководство пользователя'; header.style='Header'
 footer=sec.footer.paragraphs[0]; footer.alignment=WD_ALIGN_PARAGRAPH.CENTER
+internal_link(footer, 'К содержанию', 'GuideContents')
+footer.add_run('    ')
 footer.add_run('Редакция 09.12.2026    ')
 fld=OxmlElement('w:fldSimple'); fld.set(qn('w:instr'),'PAGE'); footer._p.append(fld)
 numbering=doc.part.numbering_part.element
@@ -94,6 +126,8 @@ while i<len(lines):
     if s.startswith('## '):
         in_contents=False
         p=doc.add_paragraph(s[3:],'Heading 1')
+        section_number = re.match(r'## (\d+)\.', s).group(1)
+        bookmark(p, f'GuideSection{section_number}')
         if not s.startswith('## 1.'):
             p.paragraph_format.page_break_before=True
         continue
@@ -103,7 +137,27 @@ while i<len(lines):
         m=re.match(r'!\[(.*?)\]\((.*?)\)',s)
         pic=doc.add_paragraph(); pic.alignment=WD_ALIGN_PARAGRAPH.CENTER
         pic.paragraph_format.keep_with_next=True
-        pic.add_run().add_picture(str(assets/m[2]),width=Inches(6.1 if 'photo-upload' in m[2] else 4.0))
+        path = assets / m[2]
+        settings = screenshots.get(path.name, {})
+        width = settings.get('width', 6.1 if 'photo-upload' in m[2] else 4.0)
+        crop = settings.get('crop')
+        if crop:
+            # Keep the original browser capture; Word shows the relevant form area.
+            with Image.open(path) as image:
+                source_width, source_height = image.size
+            x, y, w, h = (crop[key] for key in ('x', 'y', 'width', 'height'))
+            if min(x, y) < 0 or x + w > source_width or y + h > source_height:
+                raise ValueError(f'Crop exceeds screenshot: {path.name}')
+            picture = pic.add_run().add_picture(str(path), width=Inches(width), height=Inches(width*h/w))
+            fill = picture._inline.xpath('.//pic:blipFill')[0]
+            rect = OxmlElement('a:srcRect')
+            for key, value in {'l':x/source_width, 't':y/source_height,
+                               'r':(source_width-x-w)/source_width,
+                               'b':(source_height-y-h)/source_height}.items():
+                rect.set(key, str(round(value*100000)))
+            fill.insert(1, rect)
+        else:
+            pic.add_run().add_picture(str(path), width=Inches(width))
         cap=doc.add_paragraph(m[1]+'. Данные вымышленные.','Caption'); cap.alignment=WD_ALIGN_PARAGRAPH.CENTER
         continue
     if s.startswith('|'):
@@ -136,8 +190,22 @@ while i<len(lines):
         continue
     if s=='Содержание':
         in_contents=True
+        p = doc.add_paragraph(s, 'Heading 2')
+        bookmark(p, 'GuideContents')
+        p = doc.add_paragraph('Выберите раздел для перехода. В Word обычно требуется Ctrl + щелчок. Ссылка «К содержанию» внизу каждой страницы возвращает к этому списку.')
+        p.paragraph_format.keep_with_next = True
+        continue
     if in_contents and re.match(r'^\d+\. ',s):
-        p=doc.add_paragraph(s); p.paragraph_format.space_after=Pt(0); p.paragraph_format.line_spacing=1.0; continue
+        p=doc.add_paragraph(); p.paragraph_format.space_after=Pt(0); p.paragraph_format.line_spacing=1.0
+        anchor = 'GuideSection' + s.split('.', 1)[0]
+        internal_link(p, s, anchor)
+        p.paragraph_format.tab_stops.add_tab_stop(Inches(6.5), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
+        p.add_run('\t')
+        field = OxmlElement('w:fldSimple')
+        field.set(qn('w:instr'), f'PAGEREF {anchor} \\h')
+        p._p.append(field)
+        p.paragraph_format.keep_with_next = not s.startswith('13.')
+        continue
     if re.match(r'^\d+\. ',s):
         n,text=s.split('. ',1)
         number(text,new=n=='1')
