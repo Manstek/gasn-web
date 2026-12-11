@@ -2,6 +2,8 @@ from django import forms
 from django.utils import timezone
 
 from core.models import ConstructionObject, District, Inspector
+from inspections.act_pdf import PARTIES
+from inspections.koap import article_key
 from inspections.models import AdminCase, Inspection, PreventiveMeasure
 
 from .forms import LookupSelect, OrganizationSelect, WorkForm
@@ -51,6 +53,8 @@ class AdminCaseForm(WorkForm):
 
     def __init__(self, *args, user, **kwargs):
         super().__init__(*args, **kwargs)
+        self.can_read_violations = can_view(user, "inspections.violation") and can_view(user, "inspections.inspection")
+        self.fields["article_koap"].help_text = "Если у выбранной стороны одна статья в нарушениях проверки, она подставится при сохранении."
         if not can_view(user, "inspections.inspection"):
             self.fields["inspection"].disabled = True
             self.fields["inspection"].help_text = "Для изменения связи нужен доступ к проверкам."
@@ -58,6 +62,16 @@ class AdminCaseForm(WorkForm):
 
     def clean(self):
         data = super().clean()
+        check = data.get("inspection")
+        party = next((party for party in PARTIES if party.key == data.get("respondent_role")), None)
+        if self.can_read_violations and check and party and not data.get("article_koap") and not self.instance.legacy_source:
+            candidates = check.violations.exclude(article_koap="").values_list("violator", "article_koap")
+            articles = {article_key(article): article for role, article in candidates
+                        if role.strip().casefold().replace(" ", "") in party.aliases and article.strip()}
+            if len(articles) == 1:
+                data["article_koap"] = next(iter(articles.values()))
+            elif len(articles) > 1 and data.get("protocol_no"):
+                self.add_error("article_koap", "У стороны несколько статей. Укажите статью для этого протокола.")
         for name in ("fine", "paid_amount"):
             value = data.get(name)
             if value is not None and value < 0 and (not self.instance.pk or name in self.changed_data):

@@ -20,6 +20,7 @@ ACT_FIELDS = {
     "order": "ПриказНаПроверку", "works_on_day": "НаДеньПроверки", "text": "Текст",
     "no_violations": "БезНаруш", "unfulfilled_prescription": "НеиспПредпис", "proposals": "Предложен",
     "result": "Результат", "erknm_code": "КодЕРКНМ", "qr_code": "QRCode", "notes": "Примечан",
+    "program_subject": "ПредметПроверки1", "program_event": "Текст", "provided_documents": "ПредстДокум",
 }
 VIOLATION_FIELDS = {
     "text": "Наруш", "wording": "Формулировка", "place": "МестоНаруш", "clause": "ПозицНормДок",

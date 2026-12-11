@@ -41,7 +41,7 @@ class AdditionalWorkplaceTests(TestCase):
 
     def test_object_forms_cover_editable_business_fields(self):
         expected = {f.name for f in ConstructionObject._meta.fields if f.editable and not f.primary_key
-                    and not f.name.startswith("legacy_")}
+                    and not f.name.startswith("legacy_") and f.name != "kind"}
         self.assertEqual(set(ObjectForm.Meta.fields) | set(ObjectDetailsForm.Meta.fields), expected)
 
     def test_additional_object_edit_preserves_basic_and_legacy_fields(self):

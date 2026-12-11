@@ -140,6 +140,9 @@ class Inspection(LegacyMixin):
                                         related_name="inspections", blank=True)
 
     subject = models.TextField("предмет проверки", blank=True)
+    program_subject = models.TextField("предмет КНМ по программе", blank=True)
+    program_event = models.TextField("событие или этап для проверки", blank=True)
+    provided_documents = models.TextField("перечень предоставляемых документов", blank=True)
     order = models.CharField("приказ (распоряжение) о проверке", max_length=150, blank=True)
     works_on_day = models.TextField("на день проверки выполнялись работы", blank=True)
     text = models.TextField("текст акта", blank=True)
@@ -172,6 +175,19 @@ class Inspection(LegacyMixin):
     @property
     def is_previous_program(self):
         return self.legacy_code_offset > 0
+
+
+class SRONotice(models.Model):
+    inspection = models.OneToOneField(Inspection, on_delete=models.CASCADE, related_name="sro_notice")
+    developer_number = models.CharField("номер уведомления застройщику", max_length=100, blank=True)
+    customer_number = models.CharField("номер уведомления заказчику", max_length=100, blank=True)
+    contractor_number = models.CharField("номер уведомления подрядчику", max_length=100, blank=True)
+    contractor2_number = models.CharField("номер уведомления подрядчику 2", max_length=100, blank=True)
+    contractor3_number = models.CharField("номер уведомления подрядчику 3", max_length=100, blank=True)
+    issued_on = models.DateField("дата уведомления", null=True, blank=True)
+    subject = models.TextField("предмет проверки для СРО", blank=True)
+    signatory = models.CharField("подписант, ФИО", max_length=150, blank=True)
+    position = models.CharField("должность подписанта", max_length=150, blank=True)
 
 
 class InspectionInspector(models.Model):
@@ -255,6 +271,13 @@ class Violation(LegacyMixin):
         verbose_name = "нарушение"
         verbose_name_plural = "нарушения"
         ordering = ["inspection", "seq_no"]
+
+    @property
+    def violator_label(self):
+        from .act_pdf import PARTIES, violation_group
+
+        group = violation_group(self)
+        return next((party.label for party in PARTIES if group in party.aliases), self.violator)
 
     def __str__(self):
         return self.text[:100]

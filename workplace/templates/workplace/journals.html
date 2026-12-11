@@ -1,2 +1,20 @@
-{% extends 'workplace/base.html' %}{% block content %}<div class="page-heading"><div><div class="eyebrow">Печать</div><h1>Журналы и отчёты</h1><p class="muted">Выберите журнал и период. Отчёт сформируется по всем записям за выбранные даты.</p></div></div>
-<div class="report-grid">{% for key, title in journals %}<a class="panel report-card" href="{% url 'workplace:journal' key %}"><span class="eyebrow">PDF · Журнал</span><h2>{{ title }}</h2><span>Выбрать период →</span></a>{% empty %}<div class="panel empty">Нет прав на просмотр журналов. Обратитесь к администратору.</div>{% endfor %}</div>{% if logs %}<section class="panel"><h2>Рабочие журналы объектов</h2><div class="actions">{% for key, title in logs %}<a class="button" href="{% url 'workplace:log' key %}">{{ title }}</a>{% endfor %}</div></section>{% endif %}{% endblock %}
+{% extends 'workplace/base.html' %}
+{% block content %}
+<div class="page-heading"><h1>Журналы и отчёты</h1></div>
+{% if reports %}
+<section class="panel"><h2>Отчёты</h2>
+  <div class="report-grid">
+    {% for key, title in reports %}<a class="report-card" href="{% url 'workplace:report' key %}"><h3>{{ title }}</h3><span>Настроить отчёт →</span></a>{% endfor %}
+  </div>
+</section>
+{% endif %}
+{% if journals %}
+<section class="panel"><h2>Журналы</h2>
+  <div class="report-grid">
+    {% for key, title in journals %}<a class="report-card" href="{% url 'workplace:journal' key %}"><h3>{{ title }}</h3><span>Выбрать период →</span></a>{% endfor %}
+  </div>
+</section>
+{% endif %}
+{% if logs %}<section class="panel"><h2>Рабочие журналы объектов</h2><div class="actions">{% for key, title in logs %}<a class="button" href="{% url 'workplace:log' key %}">{{ title }}</a>{% endfor %}</div></section>{% endif %}
+{% if not reports and not journals and not logs %}<p class="panel empty">Нет прав на просмотр журналов и отчётов.</p>{% endif %}
+{% endblock %}

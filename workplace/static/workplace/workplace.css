@@ -515,7 +515,7 @@ dd {
   padding:28px;
   color:var(--ink);
 }
-.report-card h2 {
+.report-card h2, .report-card h3 {
   margin-top:10px;
 }
 .report-card>span:last-child {

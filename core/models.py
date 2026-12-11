@@ -7,6 +7,8 @@ from django.contrib.contenttypes.fields import GenericForeignKey
 from django.contrib.contenttypes.models import ContentType
 from django.db import models
 
+from .construction_classes import ConstructionClass, construction_class_for
+
 
 class LegacySource(models.TextChoices):
     MAIN = "main", "Основная база"
@@ -240,6 +242,7 @@ class ConstructionObject(LegacyMixin):
 
     kind = models.ForeignKey(ConstructionKind, verbose_name="вид строительства", on_delete=models.SET_NULL,
                              null=True, blank=True, related_name="construction_objects")
+    construction_class = models.CharField("вид строительства", max_length=20, choices=ConstructionClass.choices, blank=True)
     work_type = models.CharField("вид работ", max_length=20, choices=WorkType.choices, blank=True)
     work_type_raw = models.CharField("вид работ (как в старой базе)", max_length=100, blank=True)
     financing = models.CharField("финансирование", max_length=50, blank=True)
@@ -272,6 +275,7 @@ class ConstructionObject(LegacyMixin):
     land_area = models.FloatField("площадь земельного участка", null=True, blank=True)
     built_area = models.FloatField("площадь застройки", null=True, blank=True)
     length = models.FloatField("протяжённость", null=True, blank=True)
+    other_characteristics = models.TextField("прочие характеристики", blank=True)
 
     start_date = models.DateField("начало строительства", null=True, blank=True)
     planned_date = models.DateField("ожидаемый срок ввода", null=True, blank=True)
@@ -289,6 +293,18 @@ class ConstructionObject(LegacyMixin):
     program_date = models.DateField("дата программы проверок", null=True, blank=True)
     program_corrected_date = models.DateField("дата корректировки программы", null=True, blank=True)
     program_change_reason = models.TextField("основание изменения программы", blank=True)
+    program_approver = models.CharField("кем утверждена программа, ФИО", max_length=150, blank=True)
+    program_approver_position = models.CharField("должность утверждающего", max_length=150, blank=True)
+    program_endorser = models.CharField("кем завизирована программа, ФИО", max_length=150, blank=True)
+    program_endorser_position = models.CharField("должность визирующего", max_length=150, blank=True)
+    assignment_number = models.CharField("номер приказа о назначении ответственного", max_length=100, blank=True)
+    assignment_date = models.DateField("дата приказа о назначении ответственного", null=True, blank=True)
+    start_notice_number = models.CharField("номер извещения о начале работ", max_length=100, blank=True)
+    start_notice_date = models.DateField("дата извещения о начале работ", null=True, blank=True)
+    notification_number = models.CharField("регистрационный номер уведомления", max_length=100, blank=True)
+    notification_date = models.DateField("дата уведомления", null=True, blank=True)
+    project_code = models.CharField("шифр проекта", max_length=250, blank=True)
+    project_author = models.TextField("кем разработан проект", blank=True)
 
     is_not_supervised = models.BooleanField("не поднадзорный", default=False)
     is_hazardous = models.BooleanField("опасный производственный объект", default=False)
@@ -314,6 +330,20 @@ class ConstructionObject(LegacyMixin):
     def __str__(self):
         code = f"№{self.legacy_code} " if self.legacy_code else ""
         return f"{code}{self.name[:80]}"
+
+    @property
+    def effective_construction_class(self):
+        return (self.construction_class or
+                construction_class_for(self.kind.name if self.kind_id else self.legacy_extra.get("ВидОбъекта")))
+
+    @property
+    def construction_class_label(self):
+        value = self.effective_construction_class
+        return ConstructionClass(value).label if value else "Не указан"
+
+    @property
+    def in_archive(self):
+        return self.is_archived or self.is_written_off or bool(self.archive_note)
 
 
 class Permit(models.Model):

@@ -163,8 +163,8 @@ def object_registration_rows(queryset, start, end):
         permit = next((item for item in obj.permits.all() if item.seq == 1), None)
         project = min((item for item in obj.expertises.all() if item.kind == Expertise.Kind.PROJECT),
                       key=lambda item: item.pk, default=None)
-        project_code = legacy(obj, "РегНомПроектДок")
-        designer = legacy(obj, "ПроектРазработан")
+        project_code = obj.project_code
+        designer = obj.project_author
         yield (
             str(index),
             lines(obj.case_number, (inspector.name_with_initials or inspector.full_name) if inspector else ""),
@@ -172,12 +172,12 @@ def object_registration_rows(queryset, start, end):
             lines(number_and_date(permit.number, format_date(permit.issue_date)),
                   f"до {format_date(permit.valid_until)}" if permit.valid_until else "",
                   permit.issued_by) if permit else "",
-            lines(number_and_date(legacy(obj, "НомИзвещНачало"), legacy_date(obj, "ДатаИзвещНачало")),
-                  number_and_date(legacy(obj, "РегНомУведомл"), legacy_date(obj, "ДатаУведомлен"))),
+            lines(number_and_date(obj.start_notice_number, format_date(obj.start_notice_date)),
+                  number_and_date(obj.notification_number, format_date(obj.notification_date))),
             lines(project.conclusion if project else "", project.issued_by if project else "",
                   f"Шифр проекта: {project_code}" if project_code else "",
                   f"Разработан: {designer}" if designer else ""),
-            number_and_date(legacy(obj, "НомПриказа"), format_date(obj.case_started)),
+            number_and_date(obj.assignment_number, format_date(obj.assignment_date)),
             format_date(obj.program_date),
         )
 
@@ -255,9 +255,9 @@ class JournalTable(LongTable):
         return parts
 
 
-def render_journal(key, start, end, rows, *, subtitle=""):
+def render_journal(key, start, end, rows, *, subtitle="", spec=None):
     register_fonts()
-    title, labels, widths, _ = JOURNALS[key]
+    title, labels, widths, _ = spec if spec is not None else JOURNALS[key]
     output = BytesIO()
     doc = SimpleDocTemplate(output, pagesize=landscape(A4), leftMargin=26, rightMargin=26,
                             topMargin=26, bottomMargin=32, title=title, author="ГАСН")
@@ -266,7 +266,7 @@ def render_journal(key, start, end, rows, *, subtitle=""):
     name = ParagraphStyle("JournalTitle", parent=heading, fontSize=17, leading=20)
 
     def paragraph(value, style=normal):
-        text = str(value or "").replace("\r\n", "\n").replace("\r", "\n")
+        text = str(value if value is not None else "").replace("\r\n", "\n").replace("\r", "\n")
         return Paragraph(escape(text).replace("\n", "<br/>"), style)
 
     story = [

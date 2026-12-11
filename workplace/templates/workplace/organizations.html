@@ -1,0 +1,15 @@
+{% extends 'workplace/base.html' %}
+{% block content %}
+<div class="page-heading"><h1>Организации</h1>{% if perms.core.add_organization %}<a class="button primary" href="{% url 'workplace:organization_create' %}">+ Организация</a>{% endif %}</div>
+<form class="filters panel" method="get">
+  <div class="field search-field"><label for="org-search">Название или ИНН</label><input id="org-search" name="q" value="{{ q }}" maxlength="200"></div>
+  <button class="button primary">Найти</button>
+</form>
+<section class="panel table-panel">
+  <div class="table-scroll"><table><thead><tr><th>Организация</th><th>ИНН</th><th>СРО</th></tr></thead><tbody>
+  {% for org in page %}<tr><td><a href="{% url 'workplace:organization' org.pk %}">{{ org.short_name }}</a></td><td>{{ org.inn|default:"—" }}</td><td>{{ org.sro_name|default:"—" }}</td></tr>
+  {% empty %}<tr><td colspan="3" class="empty">Организации не найдены.</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% include 'workplace/pagination.html' %}
+</section>
+{% endblock %}

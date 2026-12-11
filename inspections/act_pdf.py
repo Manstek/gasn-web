@@ -437,7 +437,8 @@ def render_act(inspection, party, violations, variant="act"):
         section("10. Проверочные листы")
     else:
         section(f"{document_section}. Рассмотренные документы и сведения", lines(*(
-            legacy(inspection, k) for k in ("ИмеющДок", "ПредстДок", "МежведДок", "ИныеДок", "ПредстДокум")
+            value for value in (inspection.provided_documents,
+                                *(legacy(inspection, k) for k in ("ИмеющДок", "ПредстДок", "МежведДок", "ИныеДок")))
         )))
     activity = "обязательного профилактического визита" if mandatory else "проверки"
     documentation = legacy(inspection, "ПредстИспДок").casefold() == "да"

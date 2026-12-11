@@ -13,10 +13,13 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods
 
 from core.models import ConstructionObject, Inspector, Organization, Permit
+from core.object_selection import supervised_objects
 from correspondence.models import IncomingLetter, OutgoingLetter
 from inspections.act_pdf import INSPECTION_PRINT_FORMS, party_options, protocol_available, render_act, render_protocol
+from inspections.controlled_parties import msp_status, party_details
 from inspections.journal_pdf import JOURNALS, render_journal
 from inspections.models import AdminCase, Inspection, InspectionParticipant, PreventiveMeasure, Violation
+from inspections.sro_documents import notice_numbers
 from photos.models import Photo
 from photos.storage import photo_path
 
@@ -29,6 +32,7 @@ from .object_forms import OBJECT_DETAIL_GROUPS
 def context(request, **kwargs):
     return {
         "access_objects": can_view(request.user, "core.constructionobject"),
+        "access_organizations": can_view(request.user, "core.organization"),
         "access_inspections": can_view(request.user, "inspections.inspection"),
         "access_violations": can_view(request.user, "inspections.violation"),
         "access_photos": can_view(request.user, "photos.photo"),
@@ -47,12 +51,18 @@ def context(request, **kwargs):
     }
 
 
-def filtered(request, queryset, kind, profile, *, default_timing="past"):
+def filtered(request, queryset, kind, profile, *, default_timing="past", current_year=False):
     data = request.GET.copy()
     data.setdefault("scope", "mine" if profile else "all")
     data.setdefault("status", "open" if kind == "violations" else "active")
     if kind == "inspections":
         data.setdefault("timing", default_timing)
+        if current_year and "start" not in data and "end" not in data:
+            year = timezone.localdate().year
+            data["start"] = date(year, 1, 1).isoformat()
+            data["end"] = date(year, 12, 31).isoformat()
+    if kind == "objects":
+        data.setdefault("year", timezone.localdate().year)
     if kind == "violations":
         data.setdefault("archive", "active")
     form = RecordFilter(data, kind=kind)
@@ -78,6 +88,10 @@ def filtered(request, queryset, kind, profile, *, default_timing="past"):
             queryset = queryset.filter(fixed_date__isnull=False)
         if status == "overdue":
             queryset = queryset.filter(deadline__lt=timezone.localdate())
+    elif kind == "objects" and status == "active":
+        queryset = supervised_objects(queryset, values["year"] or timezone.localdate().year)
+    elif kind == "objects" and status == "archived":
+        queryset = queryset.filter(Q(is_archived=True) | Q(is_written_off=True) | ~Q(archive_note=""))
     elif status in ("active", "archived"):
         queryset = queryset.filter(is_archived=status == "archived")
     prefix = {"objects": "", "inspections": "object__", "violations": "inspection__object__"}[kind]
@@ -236,7 +250,7 @@ def object_edit(request, pk):
 @require_GET
 def inspections(request):
     data = context(request, nav="inspections", title="Проверки")
-    qs, form = filtered(request, inspection_queryset(), "inspections", data["profile"])
+    qs, form = filtered(request, inspection_queryset(), "inspections", data["profile"], current_year=True)
     data.update(page=Paginator(qs, 25).get_page(request.GET.get("page")), filter=form)
     return render(request, "workplace/inspections.html", data)
 
@@ -244,11 +258,13 @@ def inspections(request):
 @require_access("inspections.inspection")
 @require_GET
 def inspection_detail(request, pk):
-    check = get_object_or_404(inspection_queryset().prefetch_related("participants__organization"), pk=pk)
+    check = get_object_or_404(inspection_queryset().select_related(
+        "sro_notice", "object__developer", "object__customer", "object__contractor",
+        "object__contractor2", "object__contractor3").prefetch_related("participants__organization"), pk=pk)
     data = context(request, nav="inspections", check=check)
     if can_upload_photos(request.user, "inspections.inspection"):
         data["photo_upload_url"] = reverse("workplace:inspection_photo_upload", args=[pk])
-    issues = list(check.violations.order_by("seq_no", "pk")) if data["access_violations"] else []
+    issues = list(check.violations.select_related("requirement").order_by("seq_no", "pk")) if data["access_violations"] else []
     data["issues"] = issues
     data["print_forms"] = [
         (label, [(party.label, reverse("workplace:act_pdf", args=[pk, variant, party.key]))
@@ -256,6 +272,12 @@ def inspection_detail(request, pk):
         for variant, label in INSPECTION_PRINT_FORMS.items()
     ] if data["access_violations"] else []
     data["has_protocol"] = protocol_available(check)
+    parties = list(party_details(check))
+    data["msp_parties"] = [(party.label, org, msp_status(org.msp_status) if org else "")
+                           for party, org, _, _ in parties]
+    numbers = notice_numbers(check)
+    data["sro_links"] = [(party.label, numbers[party.key], reverse("workplace:sro_pdf", args=[pk, party.key]))
+                         for party, org, _, _ in parties if org and org.sro_name and numbers.get(party.key)]
     data["photos"] = Photo.objects.filter(
         Q(links__inspection=check) | Q(links__violation__inspection=check)
     ).distinct().order_by("pk") if data["access_photos"] else []
@@ -315,7 +337,7 @@ def inspection_edit(request, pk):
 @require_GET
 def violations(request):
     data = context(request, nav="violations", title="Нарушения и сроки", today=timezone.localdate())
-    qs = Violation.objects.select_related("inspection__object").order_by("deadline", "pk")
+    qs = Violation.objects.select_related("inspection__object", "requirement").order_by("deadline", "pk")
     qs, form = filtered(request, qs, "violations", data["profile"])
     data.update(page=Paginator(qs, 25).get_page(request.GET.get("page")), filter=form)
     return render(request, "workplace/violations.html", data)
@@ -396,11 +418,14 @@ JOURNAL_ACCESS = {
 @login_required
 @require_GET
 def journals(request):
+    from .activity_views import REPORTS, report_allowed
+    reports = [(key, spec[0]) for key, spec in REPORTS.items() if report_allowed(request.user, key)]
     available = [(key, JOURNALS[key][0]) for key, (_, models) in JOURNAL_ACCESS.items()
                  if all(can_view(request.user, model) for model in models)]
     from .log_views import LOGS
     logs = [(key, spec[0]) for key, spec in LOGS.items() if can_view(request.user, "inspections." + spec[1]._meta.model_name)]
-    return render(request, "workplace/journals.html", context(request, nav="journals", journals=available, logs=logs))
+    return render(request, "workplace/journals.html", context(
+        request, nav="journals", journals=available, logs=logs, reports=reports))
 
 
 @login_required
@@ -444,7 +469,7 @@ def photo_file(request, pk):
 @require_GET
 def organization_lookup(request):
     if not any(can_view(request.user, model) for model in (
-            "core.constructionobject", "inspections.inspection", "inspections.preventivemeasure")):
+            "core.organization", "core.constructionobject", "inspections.inspection", "inspections.preventivemeasure")):
         raise PermissionDenied
     query = request.GET.get("q", "").strip()[:200]
     rows = Organization.objects.none()

@@ -39,12 +39,16 @@ OBJECT_FIELDS = {
     "ownership": "ВидСобственности", "other_contractors": "ПрочиеПодрядчики", "unit": "ЕдИзм",
     "floors": "Этажность", "material": "Материал", "case_number": "НомерДела", "archive_note": "СданоВАрхив",
     "conclusion_number": "НомЗакл", "program_change_reason": "ОснованиеИзмПрограммы", "state": "Состоян",
-    "special_marks": "ОсобыеОтметки", "notes": "Примечание",
+    "special_marks": "ОсобыеОтметки", "notes": "Примечание", "other_characteristics": "ПрочХарактер",
+    "assignment_number": "НомПриказа", "start_notice_number": "НомИзвещНачало",
+    "notification_number": "РегНомУведомл", "project_code": "РегНомПроектДок", "project_author": "ПроектРазработан",
+    "program_approver": "ПрограммаУтверждена", "program_endorser": "ПрограммаЗавизирована",
 }
 OBJECT_DATES = {
     "start_date": "НачСтр", "planned_date": "ОжидСсрокВвода", "pos_date": "СрокВводаПОС",
     "actual_date": "РеальныйСрокВвода", "case_started": "НачатоДело", "case_closed": "ОкончДело",
     "conclusion_date": "ДатаЗакл", "program_date": "ДатаПрограм", "program_corrected_date": "ДатаКорректПрограм",
+    "assignment_date": "ДатаПриказа", "start_notice_date": "ДатаИзвещНачало", "notification_date": "ДатаУведомлен",
 }
 OBJECT_NUMBERS = {"quantity": "Колич", "land_area": "ПлощадЗемУчастка", "built_area": "ПлощадьЗастройки",
                   "length": "Протяженность", "actual_area": "РеальнаяПлощВвода"}
@@ -428,6 +432,8 @@ class Importer:
             self.event("unknown_risk_category", "КатегорияРиска", row["КатегорияРиска"])
         kind = normalized(row.get("ВидОбъекта"))
         values["kind"] = self.kinds.get(KIND_ALIASES.get(kind, kind))
+        if values["assignment_number"] and not values["assignment_date"]:
+            values["assignment_date"] = values["case_started"]
         if kind and values["kind"] is None:
             self.event("unresolved_construction_kind", "ВидОбъекта", row["ВидОбъекта"])
         department = self.integer(row.get("КодОтдела"), "КодОтдела")

@@ -10,7 +10,7 @@ from django.urls import reverse
 from core.models import ConstructionObject, District, Inspector, Organization
 from correspondence.models import LetterTemplate, OutgoingLetter
 from inspections.act_pdf import PrintDocument
-from inspections.models import AdminCase, Inspection, Violation
+from inspections.models import AdminCase, Inspection, MandatoryRequirement, Violation
 from inspections.test_case_pdf import story_text
 from photos.models import Photo, PhotoLink
 from workplace.test_photos import image_file
@@ -30,6 +30,7 @@ class InspectorWorkflowTests(TestCase):
             full_name='Общество "Тестовый подрядчик"', legal_address="Адрес организации для PDF", inn="1234567890")
         cls.template = LetterTemplate.objects.create(code="QA-WORKFLOW", greeting="Уважаемый получатель!",
             text="Направляем акт и предписание.", attachments="Приложение: акт и предписание.")
+        cls.requirement = MandatoryRequirement.objects.create(code="QA-41", name="Защитное ограждение", law="Норма QA-41, п. 7")
 
     def setUp(self):
         self.client.force_login(self.user)
@@ -68,16 +69,15 @@ class InspectorWorkflowTests(TestCase):
             "act_number": "41-П", "order": "Приказ подрядчика QA-41", "erknm_code": "123456789"}, check.pk)
         self.post("participant_create", {"slot": "2", "full_name": "Представитель нового подрядчика",
             "position": "по доверенности"}, check.pk)
-        self.post("violation_create", {"seq_no": 1, "text": "Отсутствует защитное ограждение",
-            "place": "Северная сторона", "normative_doc_text": "Норма QA-41", "clause": "п. 7",
-            "violator": "под", "article_koap": "ч.1 ст.9.4", "deadline": "2026-12-10",
+        self.post("violation_create", {"seq_no": 1, "wording": "Отсутствует защитное ограждение",
+            "requirement": self.requirement.pk, "violator": "под", "article_koap": "ч. 1 ст.9.4", "deadline": "2026-12-10",
             "measures": "Установить защитное ограждение"}, check.pk)
         issue = check.violations.get()
         self.assertFalse(issue.legacy_source)
         initial = self.client.get(self.url("case_create") + f"?inspection={check.pk}").context["form"].initial
         self.assertEqual(initial["inspection"], check)
         self.post("case_create", {"inspection": check.pk, "inspector": self.inspector.pk, "respondent_role": "contractor",
-            "person_type": "Ю", "legal_entity": self.org.full_name, "article_koap": "ч.1 ст.9.4",
+            "person_type": "Ю", "legal_entity": self.org.full_name,
             "protocol_no": "41-ПР", "protocol_date": "2026-11-25", "protocol_time": "11:12:37",
             "prescription_no": "41-ПД", "prescription_date": "2026-11-25", "prescription_deadline": "2026-12-10"})
         return obj, check, issue, AdminCase.objects.get(inspection=check)

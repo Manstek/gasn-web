@@ -68,7 +68,7 @@ header=sec.header.paragraphs[0]; header.text='ГАСН. Руководство �
 footer=sec.footer.paragraphs[0]; footer.alignment=WD_ALIGN_PARAGRAPH.CENTER
 internal_link(footer, 'К содержанию', 'GuideContents')
 footer.add_run('    ')
-footer.add_run('Редакция 09.12.2026    ')
+footer.add_run('Редакция 10.12.2026    ')
 fld=OxmlElement('w:fldSimple'); fld.set(qn('w:instr'),'PAGE'); footer._p.append(fld)
 numbering=doc.part.numbering_part.element
 abstract=OxmlElement('w:abstractNum'); abstract.set(qn('w:abstractNumId'),'90')

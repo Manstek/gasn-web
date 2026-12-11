@@ -1,7 +1,8 @@
 from django.contrib.auth import views as auth_views
 from django.urls import path
 
-from . import letter_views, log_views, object_views, photo_views, registry_views, special_views, template_views, views
+from . import (activity_views, document_views, letter_views, log_views, object_views, organization_views, photo_views,
+               registry_views, special_views, template_views, views)
 
 app_name = "workplace"
 urlpatterns = [
@@ -13,6 +14,12 @@ urlpatterns = [
     path("objects/<int:pk>/", views.object_detail, name="object"),
     path("objects/<int:pk>/edit/", views.object_edit, name="object_edit"),
     path("objects/<int:pk>/details/", object_views.object_details, name="object_details"),
+    path("objects/<int:pk>/program/<slug:variant>.pdf", document_views.program_pdf, name="program_pdf"),
+    path("objects/<int:pk>/conclusion.pdf", document_views.conclusion_pdf, name="conclusion_pdf"),
+    path("organizations/", organization_views.organizations, name="organizations"),
+    path("organizations/new/", organization_views.organization_create, name="organization_create"),
+    path("organizations/<int:pk>/", organization_views.organization, name="organization"),
+    path("organizations/<int:pk>/edit/", organization_views.organization_edit, name="organization_edit"),
     path("objects/<int:pk>/expertises/new/", object_views.expertise_create, name="expertise_create"),
     path("expertises/<int:pk>/edit/", object_views.expertise_edit, name="expertise_edit"),
     path("objects/<int:pk>/permits/new/", views.permit_create, name="permit_create"),
@@ -32,8 +39,11 @@ urlpatterns = [
     path("violations/<int:pk>/edit/", views.violation_edit, name="violation_edit"),
     path("inspections/<int:pk>/print/<slug:variant>/<slug:party_key>.pdf", views.act_pdf, name="act_pdf"),
     path("inspections/<int:pk>/protocol.pdf", views.protocol_pdf, name="protocol_pdf"),
+    path("inspections/<int:pk>/sro/", document_views.notice_edit, name="sro_edit"),
+    path("inspections/<int:pk>/sro/<slug:party_key>.pdf", document_views.notice_pdf, name="sro_pdf"),
     path("journals/", views.journals, name="journals"),
     path("journals/<slug:key>/", views.journal, name="journal"),
+    path("reports/<slug:key>/", activity_views.report, name="report"),
     path("photos/<int:pk>/", views.photo_file, name="photo"),
     path("objects/<int:pk>/photos/upload/", photo_views.upload, {"kind": "object"}, name="object_photo_upload"),
     path("inspections/<int:pk>/photos/upload/", photo_views.upload, {"kind": "inspection"}, name="inspection_photo_upload"),

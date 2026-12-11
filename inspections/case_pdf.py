@@ -108,6 +108,7 @@ def object_work_type(obj):
 
 
 def case_violations(case, *, prescription=False):
+    from .koap import article_key
     if not case.inspection_id:
         return []
     role = legacy(case, "ВидН").casefold()
@@ -129,7 +130,7 @@ def case_violations(case, *, prescription=False):
                     continue
             elif not row.measures.strip():
                 continue
-        elif row.article_koap.strip().casefold() != case.article_koap.strip().casefold():
+        elif article_key(row.article_koap) != article_key(case.article_koap):
             continue
         result.append(row)
     return result
@@ -176,6 +177,8 @@ def order_reference(value):
 
 
 def violation_description(row, *, prescription=False):
+    if not row.legacy_source and row.requirement:
+        return lines(row.requirement.name, row.wording or row.text)
     if prescription:
         if not row.legacy_source:
             return lines(row.requirement.name if row.requirement else "", row.text, row.wording)

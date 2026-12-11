@@ -9,7 +9,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from core.models import ConstructionObject, District, Inspector, Organization, Permit
-from inspections.models import Inspection, InspectionInspector, InspectionParticipant, Violation
+from inspections.models import Inspection, InspectionInspector, InspectionParticipant, MandatoryRequirement, Violation
 from photos.models import Photo, PhotoLink
 from photos.storage import photo_path
 
@@ -24,7 +24,7 @@ class WorkplaceTests(TestCase):
         cls.obj = ConstructionObject.objects.create(
             district=cls.district, inspector=cls.inspector, name="Школа", case_number="02-4/10",
             legacy_extra={"СтараяОтметка": "сохранить"}, legacy_key="10", legacy_source="main")
-        cls.foreign = ConstructionObject.objects.create(district=cls.district, inspector=cls.other, name="Склад")
+        cls.foreign = ConstructionObject.objects.create(district=cls.district, inspector=cls.other, name="Склад", case_number="02-4/11")
         cls.check = Inspection.objects.create(object=cls.obj, district=cls.district, number=15,
                                              date_start=timezone.now(), form="onsite", legacy_code_offset=10000)
         InspectionInspector.objects.create(inspection=cls.check, inspector=cls.inspector, seq=2)
@@ -144,12 +144,14 @@ class WorkplaceTests(TestCase):
 
     def test_violation_create_and_mark_fixed_updates_overdue(self):
         self.grant("view_inspection", "view_violation", "add_violation", "change_violation")
+        requirement = MandatoryRequirement.objects.create(code="ОТ", name="Контроль")
         response = self.client.post(self.url("violation_create", self.check.pk), {
-            "text": "Новое нарушение", "deadline": "2026-11-20", "seq_no": 2})
+            "requirement": requirement.pk, "wording": "Новое нарушение", "deadline": "2026-11-20", "seq_no": 2})
         created = Violation.objects.get(text="Новое нарушение")
         self.assertRedirects(response, self.url("inspection", self.check.pk))
         response = self.client.post(self.url("violation_edit", created.pk), {
-            "text": created.text, "deadline": "2026-11-20", "fixed_date": "2026-11-21", "seq_no": 2})
+            "requirement": requirement.pk, "wording": created.wording, "deadline": "2026-11-20",
+            "fixed_date": "2026-11-21", "seq_no": 2})
         self.assertRedirects(response, self.url("inspection", self.check.pk))
         self.assertEqual(self.client.get(self.url("violations"), {"status": "closed"}).context["page"].paginator.count, 1)
         created.refresh_from_db()
@@ -273,5 +275,5 @@ class WorkplaceTests(TestCase):
 
     def test_object_without_inspector_is_visible_in_all_records(self):
         self.grant("view_constructionobject")
-        ConstructionObject.objects.create(name="Без ответственного", district=self.district)
+        ConstructionObject.objects.create(name="Без ответственного", district=self.district, case_number="02-4/12")
         self.assertContains(self.client.get(self.url("objects"), {"scope": "all"}), "Без ответственного")

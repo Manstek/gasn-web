@@ -10,4 +10,16 @@
 <section class="panel"><div class="section-heading"><h2>Участники проверки</h2>{% if access_participants and perms.inspections.add_inspectionparticipant %}<a class="button" href="{% url 'workplace:participant_create' check.pk %}">+ Участник</a>{% endif %}</div><div class="table-scroll"><table><thead><tr><th>Роль</th><th>Организация</th><th>Представитель</th><th></th></tr></thead><tbody>{% for participant in check.participants.all %}<tr><td>{{ participant.get_role_display }}</td><td>{{ participant.organization|default:"—" }}</td><td>{{ participant.full_name }}<p class="muted">{{ participant.position }}</p></td><td>{% if perms.inspections.change_inspectionparticipant %}<a class="row-action" href="{% url 'workplace:participant_edit' participant.pk %}">Изменить</a>{% endif %}</td></tr>{% empty %}<tr><td colspan="4" class="empty">Участники пока не указаны.</td></tr>{% endfor %}</tbody></table></div></section>
 {% if access_violations %}<section class="panel"><div class="section-heading"><h2>Выявленные нарушения</h2>{% if perms.inspections.add_violation %}<a class="button primary" href="{% url 'workplace:violation_create' check.pk %}">+ Нарушение</a>{% endif %}</div>{% include 'workplace/issues_table.html' %}</section>{% endif %}
 {% if access_cases %}<section class="panel"><div class="section-heading"><h2>Административные дела</h2><div class="actions"><a class="button" href="{% url 'workplace:case_list' %}?scope=all&amp;inspection={{ check.pk }}">Все дела проверки</a>{% if perms.inspections.add_admincase %}<a class="button primary" href="{% url 'workplace:case_create' %}?inspection={{ check.pk }}">+ Дело</a>{% endif %}</div></div></section>{% endif %}
+<section class="panel">
+  <div class="section-heading"><h2>Субъекты МСП</h2></div>
+  <div class="table-scroll"><table><thead><tr><th>Сторона</th><th>Организация</th><th>Субъект МСП</th></tr></thead><tbody>
+  {% for role, organization, status in msp_parties %}<tr><td>{{ role }}</td><td>
+  {% if organization and access_organizations %}<a href="{% url 'workplace:organization' organization.pk %}">{{ organization }}</a>{% else %}{{ organization|default:"—" }}{% endif %}
+  </td><td>{{ status|default:"Не указано" }}</td></tr>{% endfor %}</tbody></table></div>
+</section>
+<section class="panel">
+  <div class="section-heading"><h2>Уведомление СРО о проверке</h2>{% if perms.inspections.change_inspection %}<a class="button" href="{% url 'workplace:sro_edit' check.pk %}">Реквизиты уведомления</a>{% endif %}</div>
+  {% if access_violations and sro_links %}<div class="actions">{% for role, number, url in sro_links %}<a class="button" target="_blank" rel="noopener" href="{{ url }}">{{ role }} · {{ number }} ↗</a>{% endfor %}</div>
+  {% else %}<p class="muted">Для печати укажите СРО в карточке организации и номер уведомления для её роли в проверке.</p>{% endif %}
+</section>
 {% include 'workplace/photos.html' %}{% endblock %}

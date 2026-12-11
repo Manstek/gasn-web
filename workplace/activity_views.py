@@ -1,0 +1,122 @@
+from datetime import date
+
+from django import forms
+from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
+from django.http import Http404
+from django.shortcuts import render
+from django.utils import timezone
+from django.views.decorators.http import require_GET
+
+from core.models import ConstructionObject, District, Inspector
+from inspections import activity_reports, object_reports
+from inspections.journal_admin import JournalPeriod
+from inspections.journal_pdf import render_journal
+from inspections.models import Inspection
+from .permissions import can_view
+from .views import context, pdf_response
+
+
+ACTIVITY_COLUMNS = ("Показатель", "Строительство", "Реконструкция", "Капремонт", "Прочее", "Итого")
+VIOLATION_COLUMNS = ("Объект", "Дата", "Проверяющий", "Вид проверки", "Вид работ")
+OBJECT_TOTALS = ("Всего", "Заморожено", "Не начато", "Итоговая", "ЗОС", "Строится")
+REPORTS = {
+    "executor-activity": ("Показатели деятельности по исполнителям", ACTIVITY_COLUMNS,
+                          (34, 13, 13, 13, 13, 13), activity_reports.activity_rows),
+    "executor-violations": ("Количество нарушений по исполнителям",
+                            (*VIOLATION_COLUMNS, "Требование", "Выявлено", "Устранено"),
+                            (26, 10, 16, 11, 12, 12, 9, 9), activity_reports.requirement_rows),
+    "executor-work-types": ("Сведения об объектах вид работ",
+                            ("Класс объекта", "Вид работ", "Всего", "Заморожено", "Не начато"),
+                            (25, 20, 10, 15, 15), object_reports.work_type_rows),
+    "frozen-objects": ("Отчёт по замороженным объектам",
+                       ("Класс", "Объект", "Адрес", "Застройщик", "Мощность", "Начало", "План ввода", "Приостановлен", "Разрешение"),
+                       (13, 22, 16, 15, 11, 10, 10, 12, 13), object_reports.frozen_rows),
+    "supervised-objects": ("Перечень поднадзорных объектов",
+                           ("Район", "Дело", "Объект", "Адрес", "Застройщик", "Разрешение", "Категория риска"),
+                           (13, 10, 23, 18, 15, 12, 12), object_reports.supervised_rows),
+    "district-summary": ("Сведения по районам", ("Район", "Класс", *OBJECT_TOTALS),
+                         (17, 26, 10, 11, 10, 10, 10, 10), object_reports.district_rows),
+    "district-construction": ("Строящиеся объекты по районам",
+                              ("Район", "Класс", "Объект", "Адрес", "Застройщик", "Подрядчик", "Начало", "Мощность"),
+                              (12, 14, 21, 17, 14, 14, 10, 10), object_reports.construction_rows),
+    "objects-by-executor": ("Сведения об объектах по исполнителям", ("Отдел", "Инспектор", *OBJECT_TOTALS),
+                            (18, 22, 10, 11, 10, 10, 10, 10), object_reports.inspector_object_rows),
+    "objects-by-purpose": ("Сведения об объектах по назначению по отделам",
+                           ("Класс", "Вид объекта", "Жилищный", "Промышленный", "Гражданский", "Спецнадзор", "Без отдела", "Всего"),
+                           (20, 20, 11, 12, 12, 11, 11, 8), object_reports.purpose_rows),
+    "final-inspections": ("Сведения об итоговых проверках",
+                          ("Отдел", "Инспектор", "Дело", "Объект", "Адрес", "Застройщик", "Дата проверки"),
+                          (16, 15, 9, 22, 17, 15, 11), object_reports.final_inspection_rows),
+    "inspection-activity": ("Отчёт по инспекции", ACTIVITY_COLUMNS, (34, 13, 13, 13, 13, 13), activity_reports.activity_rows),
+    "inspection-violations": ("Количество нарушений по инспекции",
+                              (*VIOLATION_COLUMNS, "Вид нарушения", "Выявлено", "Устранено"),
+                              (26, 10, 16, 11, 12, 12, 9, 9), activity_reports.inspection_violation_rows),
+}
+CHECK_REPORTS = {"executor-activity", "executor-violations", "inspection-activity", "inspection-violations"}
+ACTIVITY_REPORTS = {"executor-activity", "inspection-activity"}
+DISTRICT_REPORTS = {"district-summary", "district-construction", "supervised-objects", "frozen-objects"}
+AS_OF_REPORTS = {"executor-work-types", "frozen-objects", "supervised-objects",
+                 "district-summary", "objects-by-executor", "objects-by-purpose"}
+
+
+def report_allowed(user, key):
+    models = ["core.constructionobject"]
+    if key in CHECK_REPORTS or key == "final-inspections":
+        models.append("inspections.inspection")
+    if key in ACTIVITY_REPORTS:
+        models.extend(("inspections.admincase", "inspections.preventivemeasure", "inspections.refusal"))
+    if key in ("executor-violations", "inspection-violations"):
+        models.append("inspections.violation")
+    return all(can_view(user, model) for model in models)
+
+
+class ReportPeriod(JournalPeriod):
+    inspector = forms.ModelChoiceField(label="Инспектор", queryset=Inspector.objects.order_by("full_name"), required=False)
+    district = forms.ModelChoiceField(label="Район", queryset=District.objects.order_by("name"), required=False)
+
+    def __init__(self, data, *, key):
+        today = timezone.localdate()
+        super().__init__(data, initial={"start": date(today.year, 1, 1), "end": today})
+        if key in AS_OF_REPORTS:
+            del self.fields["start"]
+            self.fields["end"].label = "По состоянию на"
+        if key.startswith("executor-"):
+            self.fields["inspector"].required = True
+        elif key != "objects-by-executor":
+            del self.fields["inspector"]
+        if key not in DISTRICT_REPORTS:
+            del self.fields["district"]
+
+
+@login_required
+@require_GET
+def report(request, key):
+    if key not in REPORTS:
+        raise Http404
+    if not report_allowed(request.user, key):
+        raise PermissionDenied
+    spec = REPORTS[key]
+    form = ReportPeriod(request.GET or None, key=key)
+    notes = ("По началу завершённой проверки. Для старых КНМ используются коды ЕРКНМ и сохранённые признаки МСП."
+             if key in ACTIVITY_REPORTS else "")
+    if form.is_valid():
+        end = form.cleaned_data["end"]
+        start = form.cleaned_data.get("start", date(end.year, 1, 1))
+        inspector = form.cleaned_data.get("inspector")
+        district = form.cleaned_data.get("district")
+        model = Inspection if key in CHECK_REPORTS else ConstructionObject
+        queryset = model.objects.all()
+        if inspector:
+            if model is Inspection:
+                queryset = queryset.filter(inspector_links__seq=1, inspector_links__inspector=inspector).distinct()
+            else:
+                queryset = queryset.filter(inspector=inspector)
+        if district:
+            queryset = queryset.filter(district=district)
+        subtitle = " · ".join(filter(None, (str(inspector or ""), str(district or ""), notes)))
+        rows = spec[3](queryset, start, end, inspector=inspector)
+        return pdf_response(render_journal(key, start, end, rows, subtitle=subtitle, spec=spec),
+                            f"{key}-{start}-{end}.pdf")
+    return render(request, "workplace/journal.html", context(
+        request, nav="journals", form=form, title=spec[0], report_note=notes))

@@ -92,9 +92,9 @@ class JournalTests(TestCase):
         obj = ConstructionObject.objects.create(
             district=district, developer=organization, inspector=inspector, name="Объект", address="Адрес",
             case_number="Д-1", case_started=self.end, program_date=self.start,
-            legacy_extra={"НомИзвещНачало": "И-1", "ДатаИзвещНачало": "2025-01-08",
-                          "РегНомУведомл": "Р-1", "ДатаУведомлен": "2025-01-09",
-                          "РегНомПроектДок": "П-1", "ПроектРазработан": "Проектировщик", "НомПриказа": "ПР-1"},
+            start_notice_number="И-1", start_notice_date=date(2025, 1, 8),
+            notification_number="Р-1", notification_date=date(2025, 1, 9),
+            project_code="П-1", project_author="Проектировщик", assignment_number="ПР-1", assignment_date=self.end,
         )
         Permit.objects.create(object=obj, seq=2, number="Второе")
         Permit.objects.create(object=obj, seq=1, number="РС-1", issue_date=self.start,
