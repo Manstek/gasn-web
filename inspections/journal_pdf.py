@@ -255,11 +255,11 @@ class JournalTable(LongTable):
         return parts
 
 
-def render_journal(key, start, end, rows, *, subtitle="", spec=None):
+def render_journal(key, start, end, rows, *, subtitle="", spec=None, pagesize=None, break_before=None):
     register_fonts()
     title, labels, widths, _ = spec if spec is not None else JOURNALS[key]
     output = BytesIO()
-    doc = SimpleDocTemplate(output, pagesize=landscape(A4), leftMargin=26, rightMargin=26,
+    doc = SimpleDocTemplate(output, pagesize=pagesize or landscape(A4), leftMargin=26, rightMargin=26,
                             topMargin=26, bottomMargin=32, title=title, author="ГАСН")
     normal = ParagraphStyle("JournalBody", fontName="ActRegular", fontSize=9, leading=11)
     heading = ParagraphStyle("JournalHeading", parent=normal, fontName="ActBold")
@@ -275,17 +275,26 @@ def render_journal(key, start, end, rows, *, subtitle="", spec=None):
     ]
     if subtitle:
         story.extend([paragraph(subtitle), Spacer(1, 8)])
-    records = [[paragraph(label, heading) for label in labels]]
-    records.extend([paragraph(value) for value in row] for row in rows)
-    if len(records) > 1:
-        story.append(JournalTable(records, colWidths=[(doc.width - 12) * weight / sum(widths) for weight in widths],
-                               repeatRows=1, splitInRow=60, style=[
+    headers = [paragraph(label, heading) for label in labels]
+
+    def table(records):
+        return JournalTable([headers, *records], colWidths=[(doc.width - 12) * weight / sum(widths) for weight in widths],
+                            repeatRows=1, splitInRow=60, style=[
                                    ("VALIGN", (0, 0), (-1, -1), "TOP"),
                                    ("LEFTPADDING", (0, 0), (-1, 0), 4),
                                    ("RIGHTPADDING", (0, 0), (-1, 0), 4),
                                    ("GRID", (0, 0), (-1, -1), .4, colors.HexColor("#666666")),
                                    ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#eeeeee")),
-                               ]))
+                            ])
+
+    records = []
+    for row in rows:
+        if break_before is not None and row[0] == break_before and records:
+            story.extend([table(records), PageBreak()])
+            records = []
+        records.append([paragraph(value) for value in row])
+    if records:
+        story.append(table(records))
     else:
         story.append(paragraph("За выбранный период записей нет."))
 

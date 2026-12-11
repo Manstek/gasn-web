@@ -5,10 +5,9 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET, require_http_methods
 
 from core.models import ConstructionObject
-from inspections.controlled_parties import party_details
 from inspections.models import Inspection, SRONotice
 from inspections.object_documents import render_conclusion, render_program
-from inspections.sro_documents import notice_initial, notice_numbers, render_sro
+from inspections.sro_documents import notice_initial, notice_targets, render_sro
 from .forms import WorkForm
 from .permissions import require_access
 from .views import context, pdf_response
@@ -67,14 +66,13 @@ def notice_edit(request, pk):
 def notice_pdf(request, pk, party_key):
     check = get_object_or_404(Inspection.objects.select_related("object", "sro_notice").prefetch_related(
         "participants__organization", "inspector_links__inspector"), pk=pk)
-    number = notice_numbers(check).get(party_key)
-    target = next(((party, org) for party, org, _, _ in party_details(check) if party.key == party_key and org), None)
-    if not number or target is None or not target[1].sro_name:
+    target = next(((org, number) for party, org, number in notice_targets(check, check.violations.all())
+                   if party.key == party_key), None)
+    if target is None:
         raise Http404
     notice = getattr(check, "sro_notice", None)
     data = notice_initial(check) if notice is None else {field: getattr(notice, field) for field in
                                                          ("issued_on", "subject", "signatory", "position")}
-    issues = check.violations.select_related("requirement", "normative_doc").order_by("seq_no", "pk")
-    return pdf_response(render_sro(check, *target, number, issues=issues, **{
+    return pdf_response(render_sro(check, *target, **{
         field: data[field] for field in ("issued_on", "subject", "signatory", "position")
     }), f"inspection-{pk}-sro-{party_key}.pdf")

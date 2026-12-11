@@ -7,6 +7,7 @@ from django.http import Http404
 from django.shortcuts import render
 from django.utils import timezone
 from django.views.decorators.http import require_GET
+from reportlab.lib.pagesizes import A4
 
 from core.models import ConstructionObject, District, Inspector
 from inspections import activity_reports, object_reports
@@ -21,8 +22,9 @@ ACTIVITY_COLUMNS = ("Показатель", "Строительство", "Ре�
 VIOLATION_COLUMNS = ("Объект", "Дата", "Проверяющий", "Вид проверки", "Вид работ")
 OBJECT_TOTALS = ("Всего", "Заморожено", "Не начато", "Итоговая", "ЗОС", "Строится")
 REPORTS = {
-    "executor-activity": ("Показатели деятельности по исполнителям", ACTIVITY_COLUMNS,
-                          (34, 13, 13, 13, 13, 13), activity_reports.activity_rows),
+    "executor-activity": ("Показатели деятельности по исполнителям",
+                          ("Наименование показателя", "Строительство", "Реконструкция", "Капремонт", "Итого"),
+                          (44, 13, 13, 12, 10), activity_reports.executor_activity_rows),
     "executor-violations": ("Количество нарушений по исполнителям",
                             (*VIOLATION_COLUMNS, "Требование", "Выявлено", "Устранено"),
                             (26, 10, 16, 11, 12, 12, 9, 9), activity_reports.requirement_rows),
@@ -116,7 +118,8 @@ def report(request, key):
             queryset = queryset.filter(district=district)
         subtitle = " · ".join(filter(None, (str(inspector or ""), str(district or ""), notes)))
         rows = spec[3](queryset, start, end, inspector=inspector)
-        return pdf_response(render_journal(key, start, end, rows, subtitle=subtitle, spec=spec),
+        layout = {"pagesize": A4, "break_before": activity_reports.ACTIVITY["conclusions"]} if key == "executor-activity" else {}
+        return pdf_response(render_journal(key, start, end, rows, subtitle=subtitle, spec=spec, **layout),
                             f"{key}-{start}-{end}.pdf")
     return render(request, "workplace/journal.html", context(
         request, nav="journals", form=form, title=spec[0], report_note=notes))

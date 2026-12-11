@@ -14,7 +14,7 @@ from django.utils import timezone
 
 from core.models import ConstructionKind, ConstructionObject, Department, District, Inspector, LegacyRecord, Organization, Permit
 from correspondence.models import TextTemplate
-from inspections.activity_reports import activity_rows, inspection_violation_rows, requirement_rows
+from inspections.activity_reports import activity_rows, executor_activity_rows, inspection_violation_rows, requirement_rows
 from inspections.act_pdf import PrintDocument
 from inspections.journal_pdf import object_registration_rows
 from inspections.models import (AdminCase, Inspection, InspectionInspector, InspectionParticipant,
@@ -230,7 +230,7 @@ class MeetingAcceptanceTests(TestCase):
             self.assertIn(f"СРО-{idx}", text)
             self.assertIn(f"Получатель {idx}", text)
             self.assertIn("Подписант СРО", text)
-            self.assertEqual("Только застройщик" in text, key == "developer")
+            self.assertNotIn("Только застройщик", text)
         self.assertEqual(self.client.get(self.url("sro_pdf", self.check.pk, "designer")).status_code, 404)
         outsider = get_user_model().objects.create_user("acceptance-guest")
         self.client.force_login(outsider)
@@ -281,6 +281,41 @@ class MeetingAcceptanceTests(TestCase):
             "Совместные проверки с прокуратурой": 1, "Проверки по требованию прокуратуры": 0,
         }.items():
             self.assertEqual(rows[label], amount, label)
+
+    def test_executor_report_uses_access_object_codes_and_case_date(self):
+        lead = self.inspector.full_name
+        self.check.legacy_source = "main"
+        self.check.legacy_extra = {"Код": "301", "ФИОПровер": lead}
+        self.check.save()
+        for code in ("301", "302"):
+            Inspection.objects.create(legacy_source="main", legacy_extra={"Код": code},
+                                      date_start=moment(2026, 3, 10), result="Составлен акт")
+        Inspection.objects.create(legacy_source="js", legacy_extra={"Код": "999"},
+                                  date_start=moment(2026, 3, 10), result="Составлен акт")
+        common = {"inspection": self.check, "legacy_source": "main", "protocol_date": date(2027, 1, 5),
+                  "article_koap": "ч.2 ст.9.5"}
+        AdminCase.objects.create(**common, legacy_extra={"ДатаПроверки": "2026-02-01", "Исполнит": lead})
+        AdminCase.objects.create(**common, legacy_extra={"ДатаПроверки": "2026-02-01", "Исполнит": "Другой инспектор"})
+        AdminCase.objects.create(**common, legacy_extra={"ДатаПроверки": "2025-02-01", "Исполнит": lead})
+        rows = {r[0]:r[1:] for r in executor_activity_rows(Inspection.objects.all(), START, END)}
+        self.assertEqual(rows["Количество проверок"][-1], 3)
+        self.assertEqual(rows["Количество проверенных объектов"], ("", "", "", 2))
+        self.assertEqual(rows["Составлено протоколов"][-1], 1)
+        self.assertEqual(rows["Протоколы по ст. 9.5 ч.2"][-1], 1)
+
+    def test_legacy_sro_matches_object_party_and_output_time(self):
+        self.check.legacy_source = "main"
+        self.check.legacy_extra = {"НомУведСРО": "ИСХ-1", "ДатаУведСРО": "2026-02-02",
+                                   "ПредметПровСРО": "Предмет для СРО", "УведПодпис": self.inspector.short_name}
+        self.check.date_end = moment(2026, 2, 1, 14)
+        self.check.save()
+        address = self.url("sro_pdf", self.check.pk, "developer")
+        self.assertEqual(self.client.get(address).status_code, 404)
+        issue = Violation.objects.create(inspection=self.check, text="Историческое нарушение", violator="застр")
+        text = self.printed(address)
+        for value in ("ИСХ-1", "01.02.2026 10:00:00", "01.02.2026 14:00:00", "Предмет для СРО", self.org.sro_name):
+            self.assertIn(value, text)
+        self.assertNotIn(issue.text, text)
 
     def test_violations_classification_and_fixed_date(self):
         kind = ViolationType.objects.create(name="Земляные работы")
@@ -338,15 +373,21 @@ class MeetingAcceptanceTests(TestCase):
         self.obj.legacy_extra = extra
         self.obj.save()
         self.check.legacy_source = "main"
-        self.check.legacy_extra = {"Текст": "Старый этап", "ПредметПроверки1": "Старый предмет",
+        self.check.legacy_extra = {"Текст": "Старый текст акта", "ПредметПроверки": "Старый этап",
+                                   "ПредметПроверки1": "Старый предмет",
                                    "ПредстДокум": "Старые документы", "НомУведСРО": "ИСХ-1", "УведПодпис": self.inspector.short_name}
         self.check.save()
+        edited_check = Inspection.objects.create(object=self.obj, legacy_source="main",
+            legacy_extra={"Текст": "Старый текст", "ПредметПроверки": "Историческое событие"})
         group = Group.objects.create(name="Инспекторы")
         editor = SimpleNamespace(connection=connection)
         object_migration = import_module("core.migrations.0006_fill_object_document_fields")
         object_migration.fill_fields(apps, editor)
         object_migration.grant_existing_group(apps, editor)
-        import_module("inspections.migrations.0009_fill_inspection_program_fields").fill_program(apps, editor)
+        fill_program = import_module("inspections.migrations.0009_fill_inspection_program_fields").fill_program
+        fill_program(apps, editor)
+        Inspection.objects.filter(pk=edited_check.pk).update(program_event="Текст уточнён инспектором")
+        import_module("inspections.migrations.0010_correct_program_event").correct_program_events(apps, editor)
         self.obj.refresh_from_db()
         self.check.refresh_from_db()
         self.assertEqual(self.obj.legacy_extra, extra)
@@ -356,4 +397,8 @@ class MeetingAcceptanceTests(TestCase):
         self.assertEqual(self.obj.program_approver_position, self.inspector.position)
         self.assertEqual(group.permissions.filter(content_type__model="organization").count(), 3)
         self.assertEqual(self.check.provided_documents, "Старые документы")
+        self.assertEqual(self.check.program_event, "Старый этап")
+        edited_check.refresh_from_db()
+        self.assertEqual(edited_check.program_event, "Текст уточнён инспектором")
+        Violation.objects.create(inspection=self.check, text="Историческое нарушение", violator="застр")
         self.assertIn("ИСХ-1", self.printed(self.url("sro_pdf", self.check.pk, "developer")))

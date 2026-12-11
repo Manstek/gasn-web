@@ -19,7 +19,7 @@ from inspections.act_pdf import INSPECTION_PRINT_FORMS, party_options, protocol_
 from inspections.controlled_parties import msp_status, party_details
 from inspections.journal_pdf import JOURNALS, render_journal
 from inspections.models import AdminCase, Inspection, InspectionParticipant, PreventiveMeasure, Violation
-from inspections.sro_documents import notice_numbers
+from inspections.sro_documents import notice_targets
 from photos.models import Photo
 from photos.storage import photo_path
 
@@ -278,9 +278,8 @@ def inspection_detail(request, pk):
     parties = list(party_details(check))
     data["msp_parties"] = [(party.label, org, msp_status(org.msp_status) if org else "")
                            for party, org, _, _ in parties]
-    numbers = notice_numbers(check)
-    data["sro_links"] = [(party.label, numbers[party.key], reverse("workplace:sro_pdf", args=[pk, party.key]))
-                         for party, org, _, _ in parties if org and org.sro_name and numbers.get(party.key)]
+    data["sro_links"] = [(party.label, number, reverse("workplace:sro_pdf", args=[pk, party.key]))
+                         for party, _, number in notice_targets(check, issues)] if data["access_violations"] else []
     data["photos"] = Photo.objects.filter(
         Q(links__inspection=check) | Q(links__violation__inspection=check)
     ).distinct().order_by("pk") if data["access_photos"] else []
