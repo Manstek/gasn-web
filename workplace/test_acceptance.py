@@ -6,12 +6,13 @@ from unittest.mock import patch
 from django.apps import apps
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
+from django.contrib.contenttypes.models import ContentType
 from django.db import connection
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from core.models import ConstructionKind, ConstructionObject, Department, District, Inspector, Organization, Permit
+from core.models import ConstructionKind, ConstructionObject, Department, District, Inspector, LegacyRecord, Organization, Permit
 from correspondence.models import TextTemplate
 from inspections.activity_reports import activity_rows, inspection_violation_rows, requirement_rows
 from inspections.act_pdf import PrintDocument
@@ -72,22 +73,46 @@ class MeetingAcceptanceTests(TestCase):
         with patch.object(PrintDocument, "build", lambda pdf: "\n".join(story_text(pdf.story))):
             return self.client.get(url).content.decode()
 
-    def test_supervised_list_boundaries_and_dashboard_count(self):
+    def test_access_register_boundaries_and_dashboard_count(self):
         for label, kwargs in (
             ("На границе", {"conclusion_date": START}), ("После границы", {"conclusion_date": date(2026, 1, 2)}),
             ("Списан", {"is_written_off": True}), ("Архив", {"is_archived": True}),
             ("Передан в архив", {"archive_note": "Дело передано"}), ("Неподнадзорный", {"is_not_supervised": True}),
-            ("Без дела", {"case_number": ""}),
+            ("Без дела", {"case_number": ""}), ("Таблица ЖС", {"legacy_source": "js"}),
         ):
             ConstructionObject.objects.create(name=label, district=self.district, **({"case_number": label} | kwargs))
         with patch("workplace.views.timezone.localdate", return_value=date(2026, 12, 10)):
-            self.assertEqual(self.client.get(self.url("dashboard")).context["object_count"], 2)
-            for year, count in ((2025, 3), (2026, 2), (2027, 1)):
+            self.assertEqual(self.client.get(self.url("dashboard")).context["object_count"], 5)
+            for year, count in ((2025, 6), (2026, 5), (2027, 4)):
                 response = self.client.get(self.url("objects"), {"year": year})
                 self.assertEqual(response.context["page"].paginator.count, count)
-        self.assertEqual(self.client.get(self.url("objects"), {"status": "all"}).context["page"].paginator.count, 8)
+        with patch("workplace.views.timezone.localdate", return_value=date(2027, 1, 1)):
+            self.assertEqual(self.client.get(self.url("objects")).context["page"].paginator.count, 4)
+        self.assertEqual(self.client.get(self.url("objects"), {"status": "all"}).context["page"].paginator.count, 9)
         self.assertEqual(self.client.get(self.url("objects"), {"status": "archived"}).context["page"].paginator.count, 3)
         self.assertTrue(self.client.get(self.url("objects"), {"year": 10000}).context["filter"].errors)
+
+    def test_register_ignores_import_supplement_and_respects_source_time(self):
+        merged = ConstructionObject.objects.create(name="Дополнен из ЖС", district=self.district, case_number="ЖС-1",
+                                                   legacy_source="main", legacy_extra={"НомерДела": None})
+        LegacyRecord.objects.create(table="ОбъектыЖС", key="test-housing", source_data={"НомерДела": " ЖС-1 "},
+                                    content_type=ContentType.objects.get_for_model(merged), object_id=merged.pk)
+        blank = ConstructionObject.objects.create(name="Пустая строка Access", district=self.district,
+                                                  legacy_source="main", legacy_extra={"НомерДела": ""})
+        first = ConstructionObject.objects.create(
+            name="ЗОС через миллисекунду", district=self.district, case_number="Д-1", legacy_source="main",
+            planned_date=date(2026, 2, 1), conclusion_date=START,
+            legacy_extra={"НомерДела": "Д-1", "ДатаЗакл": "2026-01-01 00:00:00.003"},
+        )
+        ConstructionObject.objects.create(
+            name="ЗОС ровно в полночь", district=self.district, case_number="Д-2", legacy_source="main",
+            conclusion_date=START, legacy_extra={"НомерДела": "Д-2", "ДатаЗакл": "2026-01-01 00:00:00.000"},
+        )
+        response = self.client.get(self.url("objects"), {"year": 2026})
+        self.assertEqual(list(response.context["page"]), [first, blank, self.obj])
+        merged.case_number = "Номер установлен во время работы"
+        merged.save(update_fields=["case_number"])
+        self.assertIn(merged, self.client.get(self.url("objects"), {"year": 2026}).context["page"])
 
     def test_inspection_year_default_manual_range_and_clear(self):
         old = Inspection.objects.create(object=self.obj, date_start=moment(2025, 12, 31, 23, 59))

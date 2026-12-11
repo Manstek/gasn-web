@@ -52,11 +52,11 @@ class WorkplaceTests(TestCase):
 
     def test_personal_scope_uses_explicit_inspector_links_and_can_show_all(self):
         self.grant("view_constructionobject", "view_inspection", "view_violation")
-        response = self.client.get(self.url("objects"))
+        response = self.client.get(self.url("objects"), {"scope": "mine"})
         self.assertContains(response, "Школа")
         self.assertNotContains(response, "Склад")
         self.assertContains(self.client.get(self.url("objects")), "02-4/10")
-        self.assertContains(self.client.get(self.url("objects"), {"scope": "all"}), "Склад")
+        self.assertContains(self.client.get(self.url("objects")), "Склад")
         self.assertEqual(list(self.client.get(self.url("inspections")).context["page"]), [self.check])
         self.assertEqual(self.client.get(self.url("dashboard")).context["overdue_count"], 1)
 

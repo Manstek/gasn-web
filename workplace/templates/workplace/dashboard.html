@@ -2,7 +2,7 @@
 <div class="page-heading"><div><div class="eyebrow">{{ today|date:"j E Y" }}</div><h1>Рабочий стол</h1><p class="muted">Объекты, проверки и ближайшие сроки исполнения.</p></div><div class="segmented"><a class="{% if scope == 'mine' %}selected{% endif %}" href="?scope=mine">Мои записи</a><a class="{% if scope == 'all' %}selected{% endif %}" href="?scope=all">Все записи</a></div></div>
 {% if not profile %}<p class="notice">Учётная запись пока не связана с инспектором. Доступны все записи в пределах ваших прав. Для персональной подборки попросите администратора указать пользователя в карточке инспектора.</p>{% endif %}
 <div class="stats">
-{% if access_objects %}<a class="panel stat" href="{% url 'workplace:objects' %}?scope={{ scope }}"><span>Действующие объекты</span><strong>{{ object_count }}</strong><small>Открыть список →</small></a>{% endif %}
+{% if access_objects %}<a class="panel stat" href="{% url 'workplace:objects' %}?scope={{ scope }}"><span>Объекты по реестру</span><strong>{{ object_count }}</strong><small>Открыть список →</small></a>{% endif %}
 {% if access_inspections %}<a class="panel stat" href="{% url 'workplace:inspections' %}?scope={{ scope }}&timing=all"><span>Проверки вне архива</span><strong>{{ inspection_count }}</strong><small>Открыть список →</small></a>{% endif %}
 {% if access_violations %}<a class="panel stat attention" href="{% url 'workplace:violations' %}?scope={{ scope }}&status=overdue"><span>Просроченные нарушения</span><strong>{{ overdue_count }}</strong><small>Проверить исполнение →</small></a>{% endif %}
 </div>

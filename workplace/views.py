@@ -13,7 +13,7 @@ from django.utils import timezone
 from django.views.decorators.http import require_GET, require_http_methods
 
 from core.models import ConstructionObject, Inspector, Organization, Permit
-from core.object_selection import supervised_objects
+from core.object_selection import access_register_objects
 from correspondence.models import IncomingLetter, OutgoingLetter
 from inspections.act_pdf import INSPECTION_PRINT_FORMS, party_options, protocol_available, render_act, render_protocol
 from inspections.controlled_parties import msp_status, party_details
@@ -51,9 +51,9 @@ def context(request, **kwargs):
     }
 
 
-def filtered(request, queryset, kind, profile, *, default_timing="past", current_year=False):
+def filtered(request, queryset, kind, profile, *, default_timing="past", current_year=False, default_scope=None):
     data = request.GET.copy()
-    data.setdefault("scope", "mine" if profile else "all")
+    data.setdefault("scope", default_scope or ("mine" if profile else "all"))
     data.setdefault("status", "open" if kind == "violations" else "active")
     if kind == "inspections":
         data.setdefault("timing", default_timing)
@@ -89,7 +89,7 @@ def filtered(request, queryset, kind, profile, *, default_timing="past", current
         if status == "overdue":
             queryset = queryset.filter(deadline__lt=timezone.localdate())
     elif kind == "objects" and status == "active":
-        queryset = supervised_objects(queryset, values["year"] or timezone.localdate().year)
+        queryset = access_register_objects(queryset, values["year"] or timezone.localdate().year)
     elif kind == "objects" and status == "archived":
         queryset = queryset.filter(Q(is_archived=True) | Q(is_written_off=True) | ~Q(archive_note=""))
     elif status in ("active", "archived"):
@@ -163,7 +163,10 @@ def objects(request):
     data = context(request, nav="objects")
     qs = ConstructionObject.objects.select_related("district", "inspector", "developer").order_by(
         F("case_started").desc(nulls_last=True), "-pk")
-    qs, form = filtered(request, qs, "objects", data["profile"])
+    qs, form = filtered(request, qs, "objects", data["profile"], default_scope="all")
+    if form.cleaned_data.get("status") == "active":
+        qs = qs.order_by(F("planned_date").asc(nulls_last=True), F("inspector__short_name").asc(nulls_first=True),
+                         F("quantity").asc(nulls_first=True), "legacy_code", "district__name", "pk")
     data.update(page=Paginator(qs, 25).get_page(request.GET.get("page")), filter=form, title="Объекты строительства")
     return render(request, "workplace/objects.html", data)
 

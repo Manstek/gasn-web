@@ -264,6 +264,9 @@ class RecordFilter(forms.Form):
         self.fields["status"].choices = (
             (("open", "Не устранены"), ("overdue", "Просрочены"), ("closed", "Устранены"), ("all", "Все"))
             if kind == "violations" else (("active", "Действующие"), ("archived", "Архив"), ("all", "Все")))
+        if kind == "objects":
+            self.fields["status"].label = "Подборка"
+            self.fields["status"].choices = (("active", "Реестр Access"), ("archived", "Архив"), ("all", "Все"))
         if kind != "inspections":
             del self.fields["start"], self.fields["end"]
             del self.fields["timing"]
