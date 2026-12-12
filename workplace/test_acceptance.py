@@ -17,7 +17,7 @@ from correspondence.models import TextTemplate
 from inspections.activity_reports import activity_rows, executor_activity_rows, inspection_violation_rows, requirement_rows
 from inspections.act_pdf import PrintDocument
 from inspections.journal_pdf import object_registration_rows
-from inspections.models import (AdminCase, Inspection, InspectionInspector, InspectionParticipant,
+from inspections.models import (AdminCase, Inspection, InspectionInspector, InspectionKind, InspectionParticipant,
                                 MandatoryRequirement, PreventiveMeasure, Refusal, SRONotice, Suspension, Violation,
                                 ViolationType)
 from inspections.object_reports import construction_rows, district_rows, frozen_rows, purpose_rows, supervised_rows
@@ -384,6 +384,31 @@ class MeetingAcceptanceTests(TestCase):
         rows = list(frozen_rows(ConstructionObject.objects.all(), START, END))
         self.assertCountEqual([(row[1], row[-2]) for row in rows],
                               [(archived.case_number, "01.02.2026"), (self.obj.case_number, "01.01.2026")])
+
+    def test_district_report_counts_conclusions_separately_and_uses_access_final_checks(self):
+        closed = ConstructionObject.objects.create(
+            name="С заключением", district=self.district, case_number="Р-1", legacy_source="main",
+            construction_class="housing", conclusion_date=date(2026, 3, 5),
+        )
+        Suspension.objects.create(object=closed, suspended_date=START)
+        for number, source_archive in (("Р-2", None), ("Р-3", "")):
+            obj = ConstructionObject.objects.create(
+                name=number, district=self.district, case_number=number, legacy_source="main",
+                legacy_extra={"СданоВАрхив": source_archive}, construction_class="housing", start_date=START,
+            )
+            Inspection.objects.create(
+                object=obj, kind=InspectionKind.FINAL, date_start=moment(2026, 6, 1),
+                legacy_source="main", legacy_extra={"Результат": ""},
+            )
+        ConstructionObject.objects.create(
+            name="Перенесён из ЖС", district=self.district, case_number="Р-4", legacy_source="js",
+            construction_class="housing",
+        )
+        rows = list(district_rows(ConstructionObject.objects.all(), START, END))
+        self.assertEqual(rows, [
+            (self.district.name, "1.Объекты жилищного назначения", 4, 1, 0, 1, 1),
+            ("Итого", "", 4, 1, 0, 1, 1),
+        ])
 
     def test_each_report_endpoint_builds_pdf_and_enforces_access(self):
         self.check.kind = "final"

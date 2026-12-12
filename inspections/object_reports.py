@@ -1,13 +1,22 @@
 from collections import Counter, defaultdict
-from django.db.models import Case, F, IntegerField, OuterRef, Q, Subquery, When
+from django.db.models import Case, Exists, F, IntegerField, OuterRef, Q, Subquery, When
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast
 
+from core.construction_classes import ConstructionClass
 from core.models import LegacySource, WorkType
 from core.object_selection import access_register_objects, supervised_objects
 from .act_pdf import format_date, lines
 from .journal_pdf import number_and_date
 from .models import Inspection, InspectionKind, Suspension
+
+
+DISTRICT_CLASSES = {
+    ConstructionClass.HOUSING: "1.Объекты жилищного назначения",
+    ConstructionClass.CIVIL: "2.Объекты гражданского назначения",
+    ConstructionClass.INDUSTRIAL: "3.Объекты промышленного назначения",
+    ConstructionClass.INFRASTRUCTURE: "4.Объекты инженерной инфраструктуры",
+}
 
 
 def objects_at(queryset, end):
@@ -43,9 +52,11 @@ def first_permit(obj):
     return number_and_date(permit.number, format_date(permit.issue_date)) if permit else ""
 
 
-def frozen_rows(queryset, start, end, **_):
-    events = Suspension.objects.filter(object_id=OuterRef("pk"), legacy_source__in=("", LegacySource.MAIN))
-    dated = events.filter(suspended_date__lte=end)
+def access_suspensions():
+    return Suspension.objects.filter(object_id=OuterRef("pk"), legacy_source__in=("", LegacySource.MAIN))
+
+
+def access_frozen_status(events, end):
     undated_legacy = Q(legacy_source=LegacySource.MAIN, suspended_date__isnull=True)
     still_frozen = Q(suspended_date__isnull=False) & (Q(resumed_date__isnull=True) | Q(resumed_date__gt=end))
     # Access берёт состояние из строки с максимальным НомПП. Новые записи идут первыми.
@@ -54,9 +65,15 @@ def frozen_rows(queryset, start, end, **_):
                         frozen=Case(When(still_frozen, then=True), default=False))
               .order_by("legacy_source", F("source_number").desc(nulls_last=True),
                         F("suspended_date").desc(nulls_last=True), "-pk"))
+    return Subquery(latest.values("frozen")[:1])
+
+
+def frozen_rows(queryset, start, end, **_):
+    events = access_suspensions()
+    dated = events.filter(suspended_date__lte=end)
     # Дата в печатной форме берётся отдельно как максимум по журналу.
     records = (access_register_objects(queryset, end.year).filter(is_not_supervised=False)
-               .filter(Subquery(latest.values("frozen")[:1]))
+               .filter(access_frozen_status(events, end))
                .annotate(suspended_on=Subquery(dated.order_by("-suspended_date").values("suspended_date")[:1]))
                .select_related("developer").prefetch_related("permits"))
     for obj in records.order_by("district__name", "name", "pk").iterator(chunk_size=250):
@@ -66,10 +83,10 @@ def frozen_rows(queryset, start, end, **_):
 
 def supervised_rows(queryset, start, end, **_):
     # R_242 берёт Объекты2. При пустой отметке надзора нужен код застройщика.
+    source_developer = Q(legacy_extra__has_key="КодЗастр") & ~Q(legacy_extra__КодЗастр=None)
     records = (access_register_objects(queryset, end.year).filter(is_not_supervised=False)
-               .alias(source_developer_code=KeyTextTransform("КодЗастр", "legacy_extra"))
                .filter(Q(legacy_source="") | Q(legacy_extra__НеПоднадзорнОбъект__in=("0", "1")) |
-                       Q(source_developer_code__isnull=False) | Q(developer__isnull=False))
+                       source_developer | Q(developer__isnull=False))
                .select_related("district", "developer").prefetch_related("permits")
                .order_by("district__name", "name", "pk"))
     for obj in records.iterator(chunk_size=250):
@@ -105,8 +122,39 @@ def object_totals(records, group_by, end):
 
 
 def district_rows(queryset, start, end, **_):
-    return object_totals(with_progress(objects_at(queryset, end), end),
-                         lambda obj: (obj.district.name, object_class(obj)), end)
+    source_result = Q(legacy_extra__has_key="Результат") & ~Q(legacy_extra__Результат=None)
+    final_checks = Inspection.objects.filter(
+        object_id=OuterRef("pk"), kind=InspectionKind.FINAL, date_start__date__lte=end,
+        legacy_source__in=("", LegacySource.MAIN), legacy_code_offset=0,
+    ).filter(~Q(result="") | source_result)
+    source_archive = Q(legacy_extra__has_key="СданоВАрхив") & ~Q(legacy_extra__СданоВАрхив=None)
+    records = (access_register_objects(queryset, end.year).filter(is_not_supervised=False)
+               .filter(Q(legacy_source=LegacySource.MAIN) | Q(case_started__lte=end) | Q(case_started__isnull=True))
+               .select_related("district", "kind")
+               .annotate(frozen=access_frozen_status(access_suspensions(), end), has_final=Exists(final_checks),
+                         source_archive=source_archive))
+    fields = ("total", "frozen", "not_started", "final", "concluded")
+    groups = defaultdict(Counter)
+    for obj in records.iterator(chunk_size=250):
+        label = DISTRICT_CLASSES.get(obj.effective_construction_class, "")
+        stats = groups[obj.district.name, label]
+        stats["total"] += 1
+        concluded = obj.conclusion_date is not None and obj.conclusion_date <= end
+        if concluded:
+            stats["concluded"] += 1
+        if obj.frozen:
+            stats["frozen"] += 1
+        elif obj.has_final and not concluded and not obj.in_archive and not obj.source_archive:
+            stats["final"] += 1
+        elif obj.start_date is None or (not obj.legacy_source and obj.start_date > end):
+            stats["not_started"] += 1
+
+    total = Counter()
+    for group, stats in sorted(groups.items()):
+        total.update(stats)
+        yield (*group, *(stats[field] for field in fields))
+    if groups:
+        yield ("Итого", "", *(total[field] for field in fields))
 
 
 def inspector_object_rows(queryset, start, end, **_):
