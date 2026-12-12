@@ -255,7 +255,7 @@ class JournalTable(LongTable):
         return parts
 
 
-def render_journal(key, start, end, rows, *, subtitle="", spec=None, pagesize=None, break_before=None):
+def render_journal(key, start, end, rows, *, subtitle="", spec=None, pagesize=None, break_before=None, as_of=False):
     register_fonts()
     title, labels, widths, _ = spec if spec is not None else JOURNALS[key]
     output = BytesIO()
@@ -269,9 +269,10 @@ def render_journal(key, start, end, rows, *, subtitle="", spec=None, pagesize=No
         text = str(value if value is not None else "").replace("\r\n", "\n").replace("\r", "\n")
         return Paragraph(escape(text).replace("\n", "<br/>"), style)
 
+    period = f"По состоянию на {format_date(end)}" if as_of else f"{format_date(start)} – {format_date(end)}"
     story = [
         paragraph(title, name), Spacer(1, 5),
-        paragraph(f"Черновик для сверки · {format_date(start)} – {format_date(end)}"), Spacer(1, 10),
+        paragraph(f"Черновик для сверки · {period}"), Spacer(1, 10),
     ]
     if subtitle:
         story.extend([paragraph(subtitle), Spacer(1, 8)])

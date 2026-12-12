@@ -8,12 +8,13 @@ from .journal_pdf import JOURNALS, render_journal
 
 
 class JournalPeriod(forms.Form):
-    start = forms.DateField(label="С", widget=forms.DateInput(attrs={"type": "date"}))
-    end = forms.DateField(label="По", widget=forms.DateInput(attrs={"type": "date"}))
+    start = forms.DateField(label="С", widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
+    end = forms.DateField(label="По", widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}))
 
     def clean(self):
         data = super().clean()
-        if "start" in data and "end" in data and data["end"] < data["start"]:
+        start, end = data.get("start"), data.get("end")
+        if start is not None and end is not None and end < start:
             self.add_error("end", "Дата окончания должна быть не раньше даты начала.")
         return data
 

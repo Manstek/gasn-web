@@ -14,13 +14,15 @@ from django.utils import timezone
 
 from core.models import ConstructionKind, ConstructionObject, Department, District, Inspector, LegacyRecord, Organization, Permit
 from correspondence.models import TextTemplate
-from inspections.activity_reports import activity_rows, executor_activity_rows, inspection_violation_rows, requirement_rows
+from inspections.activity_reports import (activity_rows, executor_activity_rows, inspection_activity_rows,
+                                          inspection_violation_rows, requirement_rows)
 from inspections.act_pdf import PrintDocument
 from inspections.journal_pdf import object_registration_rows
 from inspections.models import (AdminCase, Inspection, InspectionInspector, InspectionKind, InspectionParticipant,
                                 MandatoryRequirement, PreventiveMeasure, Refusal, SRONotice, Suspension, Violation,
                                 ViolationType)
-from inspections.object_reports import construction_rows, district_rows, frozen_rows, purpose_rows, supervised_rows
+from inspections.object_reports import (construction_rows, district_rows, final_inspection_rows, frozen_rows,
+                                        inspector_object_rows, purpose_rows, supervised_rows, work_type_rows)
 from inspections.test_case_pdf import story_text
 from .activity_views import AS_OF_REPORTS, DISTRICT_REPORTS, REPORTS
 
@@ -303,6 +305,26 @@ class MeetingAcceptanceTests(TestCase):
         self.assertEqual(rows["Составлено протоколов"][-1], 1)
         self.assertEqual(rows["Протоколы по ст. 9.5 ч.2"][-1], 1)
 
+    def test_inspection_activity_uses_original_refusal_link_and_default_year(self):
+        self.obj.legacy_source = "main"
+        self.obj.legacy_code = 135
+        self.obj.save()
+        for raw_code in ("135", "10135"):
+            check = Inspection.objects.create(
+                object=self.obj, district=self.district, legacy_source="main",
+                legacy_extra={"Код": raw_code}, date_start=moment(2026, 4, 1),
+            )
+            Refusal.objects.create(
+                inspection=check, object=self.obj, legacy_source="main", number=raw_code,
+                date=date(2026, 4, 2),
+            )
+        rows = {r[0]: r[1:] for r in inspection_activity_rows(Inspection.objects.all(), START, END)}
+        self.assertEqual(rows["Отказы в выдаче заключения"], (1, 0, 0, 1))
+        with patch("workplace.activity_views.timezone.localdate", return_value=date(2026, 12, 12)):
+            response = self.client.get(self.url("report", "inspection-activity"))
+        self.assertContains(response, 'value="2026-01-01"')
+        self.assertContains(response, 'value="2026-12-31"')
+
     def test_legacy_sro_matches_object_party_and_output_time(self):
         self.check.legacy_source = "main"
         self.check.legacy_extra = {"НомУведСРО": "ИСХ-1", "ДатаУведСРО": "2026-02-02",
@@ -323,10 +345,44 @@ class MeetingAcceptanceTests(TestCase):
             Violation.objects.create(inspection=self.check, requirement=requirement, violation_type=kind,
                                      text="Проверка подсчёта", fixed_date=fixed)
         detail = list(requirement_rows(Inspection.objects.all(), START, END))
-        self.assertEqual(detail[1][-3:], ("ГСН48-1", 2, 1))
+        self.assertEqual(detail[0][-3:], ("ГСН48-1: 2 / 1", 3, 1))
         self.assertEqual(detail[-1][-2:], (3, 1))
         summary = list(inspection_violation_rows(Inspection.objects.all(), START, END))
-        self.assertEqual(summary[0][-3:], ("Земляные работы", 3, 1))
+        self.assertEqual(summary[0][-4:], ("составлен акт", "Земляные работы: 3 / 1", 3, 1))
+
+    def test_violation_reports_use_access_numbering_and_deadline(self):
+        self.obj.legacy_source = "main"
+        self.obj.legacy_code = 135
+        self.obj.work_type_raw = "строительство"
+        self.obj.save()
+        check = Inspection.objects.create(
+            district=self.district, date_start=moment(2026, 8, 1), legacy_source="main",
+            legacy_extra={"Код": "135", "КодПров": "8256", "ВидПров": "итоговая", "Результат": ""},
+        )
+        Inspection.objects.create(
+            district=self.district, date_start=moment(2026, 12, 31), legacy_source="main",
+            legacy_extra={"Код": "135", "КодПров": "8257", "Результат": "Составлен акт"},
+        )
+        Violation.objects.create(inspection=check, legacy_source="main", text="")
+        for seq, clock_time in enumerate(("00:00:00", "12:00:00"), start=1):
+            Violation.objects.create(
+                inspection=check, legacy_source="main", seq_no=seq, text="Историческое нарушение",
+                fixed_date=END, legacy_extra={
+                    "НаимТреб": "ГСН48-1", "КодВидаНар": "1", "СрокФактичВыполнен": f"{END}T{clock_time}",
+                },
+            )
+        Violation.objects.create(inspection=check, legacy_source="js", seq_no=3, text="Из журнала ЖС")
+        rows = list(requirement_rows(Inspection.objects.filter(legacy_source="main"), START, END))
+        self.assertEqual([row for row in rows if row[0]], [
+            ("8256", self.obj.name, "01.08.2026", "Программная проверка", "строительство", "ГСН48-1: 2 / 1", 2, 1),
+        ])
+        self.assertEqual(rows[-1], ("", "Всего", "", "", "", "ГСН48-1: 2 / 1", 2, 1))
+        summary = list(inspection_violation_rows(Inspection.objects.filter(legacy_source="main"), START, END))
+        category = "1. Земляные работы, устройство фундаментов: 2 / 1"
+        self.assertEqual([row for row in summary if row[0]], [
+            ("8256", self.obj.name, "01.08.2026", "Программная проверка", "строительство", "", category, 2, 1),
+        ])
+        self.assertEqual(summary[-1], ("", "Всего", "", "", "", "", category, 2, 1))
 
     def test_object_reports_filters_without_duplicate_events(self):
         for day in (2, 3):
@@ -337,7 +393,7 @@ class MeetingAcceptanceTests(TestCase):
                                            case_started=date(2027, 1, 1))
         self.assertEqual(list(district_rows(ConstructionObject.objects.all(), START, END))[-1][2:4], (1, 1))
         self.assertEqual(len(list(construction_rows(ConstructionObject.objects.all(), START, END))), 2)
-        self.assertEqual(list(purpose_rows(ConstructionObject.objects.all(), START, END))[-1][2:], (1, 0, 0, 0, 0, 1))
+        self.assertEqual(list(purpose_rows(ConstructionObject.objects.all(), START, END))[-2][2:], (1, 0, 0, 0, 1))
 
     def test_supervised_report_matches_access_r242_selection(self):
         source_with_developer = {"НеПоднадзорнОбъект": None, "КодЗастр": "123"}
@@ -409,6 +465,133 @@ class MeetingAcceptanceTests(TestCase):
             (self.district.name, "1.Объекты жилищного назначения", 4, 1, 0, 1, 1),
             ("Итого", "", 4, 1, 0, 1, 1),
         ])
+
+    def test_construction_report_matches_access_period_and_numbered_objects(self):
+        self.district.legacy_code = 19
+        self.district.save(update_fields=["legacy_code"])
+        cases = (
+            ("С-1", {"conclusion_date": START, "is_archived": True}),
+            ("С-2", {"case_started": END, "legacy_extra": {"НачатоДело": "2026-12-31T00:00:00.000"}}),
+            ("С-3", {"case_started": END, "legacy_extra": {"НачатоДело": "2026-12-31T00:00:00.003"}}),
+            ("С-4", {"legacy_source": "js"}),
+            ("С-5", {"conclusion_date": date(2025, 12, 31)}),
+            ("С-6", {"legacy_extra": {"НомерДела": None}}),
+        )
+        for case_number, values in cases:
+            obj = ConstructionObject.objects.create(
+                name=case_number, district=self.district, case_number=case_number,
+                **({"legacy_source": "main", "case_started": START} | values),
+            )
+            if case_number == "С-6":
+                LegacyRecord.objects.create(
+                    table="ОбъектыЖС", key="construction-housing-number", source_data={"НомерДела": case_number},
+                    content_type=ContentType.objects.get_for_model(obj), object_id=obj.pk,
+                )
+        rows = construction_rows(ConstructionObject.objects.all(), START, END)
+        self.assertCountEqual([row[2] for row in rows], [self.obj.case_number, "С-1", "С-2"])
+
+    def test_work_type_report_uses_access_date_condition_and_class_totals(self):
+        selected = date(2026, 3, 31)
+        archived = ConstructionObject.objects.create(
+            name="В архиве", district=self.district, case_number="В-1", legacy_source="main", is_archived=True,
+            construction_class="housing", work_type="construction", case_started=START, start_date=START,
+            quantity=10.125,
+        )
+        Suspension.objects.create(
+            object=archived, legacy_source="main", suspended_date=date(2026, 4, 5), legacy_extra={"НомПП": "10"},
+        )
+        for case_number, flag in (("В-2", "0"), ("В-3", None)):
+            ConstructionObject.objects.create(
+                name=case_number, district=self.district, case_number=case_number, legacy_source="main",
+                legacy_extra={"НеПоднадзорнОбъект": flag}, construction_class="housing", work_type="reconstruction",
+                case_started=date(2026, 4, 1), quantity=20.25,
+            )
+        rows = list(work_type_rows(ConstructionObject.objects.all(), START, selected))
+        category = "1.Объекты жилищного назначения"
+        self.assertEqual(rows, [
+            (category, "Строительство", 2, 1, 0, ""),
+            (category, "Реконструкция", 1, 0, 1, ""),
+            (category, "По классу", 3, 1, 1, "30.375"),
+            ("Итого объектов", "", 3, 1, 1, "30.375"),
+        ])
+
+    def test_objects_by_executor_counts_independent_statuses_and_department_totals(self):
+        other_department = Department.objects.get(code=3)
+        obj = ConstructionObject.objects.create(
+            name="С выданным заключением", district=self.district, case_number="СИ-1", legacy_source="main",
+            inspector=self.inspector, department=self.department, conclusion_date=date(2026, 4, 5),
+        )
+        Suspension.objects.create(object=obj, suspended_date=START)
+        ConstructionObject.objects.create(
+            name="В другом отделе", district=self.district, case_number="СИ-2", inspector=self.inspector,
+            department=other_department, start_date=START,
+        )
+        rows = list(inspector_object_rows(ConstructionObject.objects.all(), START, END))
+        self.assertEqual(rows, [
+            (self.department.name, self.inspector.short_name, 2, 1, 1, 0, -1, 1),
+            (self.department.name, "Итого по отделу", 2, 1, 1, 0, -1, 1),
+            (other_department.name, self.inspector.short_name, 1, 0, 0, 0, 1, 0),
+            (other_department.name, "Итого по отделу", 1, 0, 0, 0, 1, 0),
+            ("", "Итого по инспекции", 3, 1, 1, 0, 0, 1),
+        ])
+
+    def test_purpose_report_matches_access_class_kind_and_department_counts(self):
+        industrial = Department.objects.get(code=2)
+        ConstructionObject.objects.create(
+            name="Сдан в архив", district=self.district, case_number="Н-1", legacy_source="main",
+            department=self.department, is_archived=True, legacy_extra={"ВидОбъекта": "Жилищное строительство"},
+        )
+        ConstructionObject.objects.create(
+            name="Без класса", district=self.district, case_number="Н-2", legacy_source="main",
+            department=industrial, legacy_extra={"ВидОбъекта": "Учебный полигон"},
+        )
+        ConstructionObject.objects.create(
+            name="Без вида и отдела", district=self.district, case_number="Н-3", construction_class="housing",
+        )
+        ConstructionObject.objects.create(
+            name="Зарегистрирован после полуночи", district=self.district, case_number="Н-4", legacy_source="main",
+            case_started=END, legacy_extra={"НачатоДело": f"{END}T12:00:00"},
+        )
+        rows = list(purpose_rows(ConstructionObject.objects.exclude(pk=self.obj.pk), START, END))
+        category = "1.Объекты жилищного назначения"
+        self.assertEqual(rows, [
+            ("", "Учебный полигон", 0, 1, 0, 0, 1),
+            ("", "Итого по классу", 0, 1, 0, 0, 0),
+            (category, "", 0, 0, 0, 0, 0),
+            (category, "Жилищное строительство", 1, 0, 0, 0, 1),
+            (category, "Итого по классу", 1, 0, 0, 0, 2),
+            ("", "Итого объектов по отделам", 1, 1, 0, 0, 2),
+            ("", "Итого объектов по инспекции", "", "", "", "", 2),
+        ])
+
+    def test_final_inspections_include_prior_years_and_print_only_single_check_dates(self):
+        old = ConstructionObject.objects.create(
+            name="Проверен в прошлом году", district=self.district, case_number="И-1",
+            legacy_source="main", legacy_code=101,
+        )
+        repeated = ConstructionObject.objects.create(
+            name="Проверен дважды", district=self.district, case_number="И-2",
+            legacy_source="main", legacy_code=102,
+        )
+        archived = ConstructionObject.objects.create(
+            name="Архивная отметка", district=self.district, case_number="И-3", legacy_source="main",
+            legacy_extra={"СданоВАрхив": ""},
+        )
+        for obj, when in (
+            (old, moment(2025, 9, 2)), (repeated, moment(2025, 9, 3)),
+            (repeated, moment(2026, 6, 1)), (archived, moment(2026, 8, 1)),
+        ):
+            Inspection.objects.create(
+                object=obj, kind=InspectionKind.FINAL, date_start=when, legacy_source="main",
+                legacy_extra={"Результат": ""},
+            )
+        rows = list(final_inspection_rows(ConstructionObject.objects.all(), None, END))
+        self.assertCountEqual([(row[2], row[3], row[-1]) for row in rows],
+                              [(101, "И-1", "02.09.2025"), (102, "И-2", "")])
+        rows = list(final_inspection_rows(ConstructionObject.objects.all(), START, END))
+        self.assertEqual([(row[3], row[-1]) for row in rows], [("И-2", "")])
+        response = self.client.get(self.url("report", "final-inspections"), {"end": END})
+        self.assertEqual(response["Content-Type"], "application/pdf")
 
     def test_each_report_endpoint_builds_pdf_and_enforces_access(self):
         self.check.kind = "final"
