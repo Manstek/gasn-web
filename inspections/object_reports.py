@@ -1,8 +1,9 @@
 from collections import Counter, defaultdict
 from django.db.models import OuterRef, Q, Subquery
+from django.db.models.fields.json import KeyTextTransform
 
 from core.models import WorkType
-from core.object_selection import supervised_objects
+from core.object_selection import access_register_objects, supervised_objects
 from .act_pdf import format_date, lines
 from .journal_pdf import number_and_date
 from .models import Inspection, InspectionKind, Suspension
@@ -49,7 +50,13 @@ def frozen_rows(queryset, start, end, **_):
 
 
 def supervised_rows(queryset, start, end, **_):
-    records = objects_at(queryset, end).prefetch_related("permits").order_by("district__name", "name", "pk")
+    # R_242 берёт Объекты2. При пустой отметке надзора нужен код застройщика.
+    records = (access_register_objects(queryset, end.year).filter(is_not_supervised=False)
+               .alias(source_developer_code=KeyTextTransform("КодЗастр", "legacy_extra"))
+               .filter(Q(legacy_source="") | Q(legacy_extra__НеПоднадзорнОбъект__in=("0", "1")) |
+                       Q(source_developer_code__isnull=False) | Q(developer__isnull=False))
+               .select_related("district", "developer").prefetch_related("permits")
+               .order_by("district__name", "name", "pk"))
     for obj in records.iterator(chunk_size=250):
         yield (obj.district.name, obj.case_number, obj.name, obj.address, developer_name(obj), first_permit(obj),
                obj.get_risk_category_display())

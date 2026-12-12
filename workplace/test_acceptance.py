@@ -20,7 +20,7 @@ from inspections.journal_pdf import object_registration_rows
 from inspections.models import (AdminCase, Inspection, InspectionInspector, InspectionParticipant,
                                 MandatoryRequirement, PreventiveMeasure, Refusal, SRONotice, Suspension, Violation,
                                 ViolationType)
-from inspections.object_reports import construction_rows, district_rows, purpose_rows
+from inspections.object_reports import construction_rows, district_rows, purpose_rows, supervised_rows
 from inspections.test_case_pdf import story_text
 from .activity_views import AS_OF_REPORTS, DISTRICT_REPORTS, REPORTS
 
@@ -338,6 +338,25 @@ class MeetingAcceptanceTests(TestCase):
         self.assertEqual(list(district_rows(ConstructionObject.objects.all(), START, END))[-1][2:4], (1, 1))
         self.assertEqual(len(list(construction_rows(ConstructionObject.objects.all(), START, END))), 2)
         self.assertEqual(list(purpose_rows(ConstructionObject.objects.all(), START, END))[-1][2:], (1, 0, 0, 0, 0, 1))
+
+    def test_supervised_report_matches_access_r242_selection(self):
+        source_with_developer = {"НеПоднадзорнОбъект": None, "КодЗастр": "123"}
+        cases = (
+            ("А-1", {"archive_note": "Дело передано", "is_archived": True, "legacy_extra": source_with_developer}),
+            ("А-2", {"legacy_extra": {"НеПоднадзорнОбъект": "0", "КодЗастр": None}}),
+            ("А-3", {"legacy_extra": {"НеПоднадзорнОбъект": None, "КодЗастр": None}}),
+            ("А-4", {"is_not_supervised": True, "legacy_extra": source_with_developer}),
+            ("А-5", {"legacy_source": "js", "legacy_extra": source_with_developer}),
+            ("А-6", {"is_written_off": True, "legacy_extra": source_with_developer}),
+            ("А-7", {"conclusion_date": START, "legacy_extra": source_with_developer}),
+        )
+        for case_number, values in cases:
+            ConstructionObject.objects.create(
+                name=case_number, district=self.district, case_number=case_number,
+                **({"legacy_source": "main"} | values),
+            )
+        rows = supervised_rows(ConstructionObject.objects.all(), START, date(2026, 12, 11))
+        self.assertCountEqual([row[1] for row in rows], [self.obj.case_number, "А-1", "А-2"])
 
     def test_each_report_endpoint_builds_pdf_and_enforces_access(self):
         self.check.kind = "final"
