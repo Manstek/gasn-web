@@ -128,6 +128,37 @@ class MeetingAcceptanceTests(TestCase):
                 response = self.client.get(self.url("inspections"), params)
             self.assertEqual({row.pk for row in response.context["page"]}, expected)
 
+    def test_conclusion_uses_access_act_and_completion_date(self):
+        approver = Inspector.objects.create(full_name="Утверждающий ЗОС", short_name="Заместитель",
+                                           position_prepositional="заместителя руководителя", name_with_initials="А. Б. Утверждающий")
+        LegacyRecord.objects.create(table="Исполнители", key="approver-source",
+                                    content_type=ContentType.objects.get_for_model(approver), object_id=approver.pk,
+                                    source_data={"ИсполнитКоротк": "Утверждающий", "ДолжностьПП": "руководителя инспекции",
+                                                 "ИсполнитСИнициал": approver.name_with_initials})
+        second = Inspector.objects.create(full_name="Дополнительный проверяющий", position="Консультант")
+        self.obj.legacy_source = "main"
+        self.obj.legacy_extra = {"ДатаСдачи": "2026-03-10 00:00:00.000", "ЗаключенУтверждено": "Утверждающий",
+                                 "НомРабДокум": "РД-26", "РазрабПроектДокум": "Разработчик РД"}
+        self.obj.conclusion_date = date(2026, 3, 25)
+        self.obj.actual_date = date(2026, 3, 11)
+        self.obj.work_type = "reconstruction"
+        self.obj.save()
+        Inspection.objects.create(object=self.obj, kind=InspectionKind.FINAL, legacy_source="main", number=105,
+                                  date_start=moment(2026, 3, 20), act_date=moment(2026, 3, 21),
+                                  legacy_extra={"АктЗаключение": "Да ", "Провер2": second.full_name})
+        Inspection.objects.create(object=self.obj, kind=InspectionKind.FINAL, legacy_source="main", number=305,
+                                  date_start=moment(2026, 3, 23), legacy_extra={"АктЗаключение": "Нет"})
+        Inspection.objects.create(object=self.obj, kind=InspectionKind.FINAL, legacy_source="main", number=405,
+                                  date_start=moment(2026, 3, 24), legacy_code_offset=10000,
+                                  legacy_extra={"АктЗаключение": "Да"})
+
+        text = self.printed(self.url("conclusion_pdf", self.obj.pk))
+        for expected in ("№ 105 от 21.03.2026", "Окончание реконструкции: 10.03.2026", "руководителя инспекции",
+                         approver.name_with_initials, self.inspector.full_name, second.full_name, "РД-26", "Разработчик РД"):
+            self.assertIn(expected, text)
+        for unexpected in ("№ 305", "№ 405", "11.03.2026", approver.position_prepositional):
+            self.assertNotIn(unexpected, text)
+
     def test_object_fields_flow_to_registration_program_and_conclusion(self):
         Permit.objects.create(object=self.obj, number="РС-26", issue_date=START)
         self.obj.kind = ConstructionKind.objects.create(name="Здравоохранение")

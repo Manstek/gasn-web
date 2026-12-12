@@ -1,11 +1,12 @@
 from django.db.models import Case, DateTimeField, F, Q, When
-from django.db.models.functions import Cast, Coalesce
+from django.db.models.fields.json import KeyTextTransform
+from django.db.models.functions import Cast, Coalesce, Trim
 from reportlab.lib import colors
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.platypus import CondPageBreak, KeepTogether, LongTable, Table
 
-from core.models import Inspector
-from .act_pdf import PrintDocument, format_date, legacy, lines
+from core.models import Expertise, Inspector, LegacyRecord, LegacySource, WorkType
+from .act_pdf import PrintDocument, format_date, legacy, legacy_date, lines
 from .models import InspectionKind
 
 
@@ -30,14 +31,26 @@ def add_object_fields(pdf, obj):
     pdf.field("Вид работ", obj.get_work_type_display() or obj.work_type_raw)
     if obj.developer_id:
         org = obj.developer
-        pdf.field("Застройщик", org.full_name or org.short_name)
-        pdf.field("ИНН / ОГРН", lines(org.inn, org.ogrn))
+        pdf.field("Застройщик", org.full_name_dative or org.full_name or org.short_name)
+        pdf.field("ИНН / ОГРН", lines(f"ИНН {org.inn}" if org.inn else "", f"ОГРН {org.ogrn}" if org.ogrn else ""))
         pdf.field("Почтовый адрес", " ".join(filter(None, (org.postal_code, org.postal_address))))
+        if org.bank_details:
+            pdf.field("Банковские реквизиты", org.bank_details)
+        if org.head_phone:
+            pdf.field("Телефон", org.head_phone)
+        if org.fax:
+            pdf.field("Факс", org.fax)
     for permit in obj.permits.all():
-        pdf.field("Разрешение", lines(f"№ {permit.number} от {format_date(permit.issue_date)}",
-                                     format_date(permit.extended_until or permit.valid_until), permit.issued_by))
-    for expertise in obj.expertises.all():
+        number = f"№ {permit.number}" if permit.number else ""
+        issued = f"от {format_date(permit.issue_date)}" if permit.issue_date else ""
+        valid = permit.extended_until or permit.valid_until
+        pdf.field("Разрешение", lines(" ".join(filter(None, (number, issued))),
+                                     f"Срок действия: {format_date(valid)}" if valid else "", permit.issued_by))
+    expertises = list(obj.expertises.all())
+    for expertise in expertises:
         pdf.field(str(expertise.get_kind_display()).capitalize(), lines(expertise.conclusion, expertise.issued_by))
+    if obj.legacy_source == LegacySource.MAIN and not any(e.kind == Expertise.Kind.ECOLOGICAL for e in expertises):
+        pdf.field("Экологическая экспертиза", "не требуется")
     pdf.field("Этажность", obj.floors)
     pdf.field("Прочие характеристики", obj.other_characteristics)
 
@@ -131,26 +144,79 @@ def render_program(obj, variant):
     return pdf.build()
 
 
+def conclusion_inspection(obj):
+    checks = obj.inspections.all()
+    if obj.legacy_source == LegacySource.MAIN:
+        # R_027 joins the original act by object and district and uses the ZOS flag.
+        marked = (checks.filter(legacy_source=LegacySource.MAIN, legacy_code_offset=0)
+                  .alias(conclusion_mark=Trim(KeyTextTransform("АктЗаключение", "legacy_extra")))
+                  .filter(conclusion_mark__iexact="Да")
+                  .order_by(F("act_date").desc(nulls_last=True), F("date_start").desc(nulls_last=True), "-pk")
+                  .first())
+        if marked:
+            return marked
+        checks = checks.filter(legacy_source="")
+    return checks.filter(kind=InspectionKind.FINAL, date_start__date__lte=obj.conclusion_date).order_by("-date_start", "-pk").first()
+
+
 def render_conclusion(obj):
-    pdf = PrintDocument("Заключение о соответствии построенного, реконструированного объекта")
+    work = {WorkType.CONSTRUCTION: ("построенного объекта", "строительства"),
+            WorkType.RECONSTRUCTION: ("реконструированного объекта", "реконструкции")}
+    title, work_name = work.get(obj.work_type, ("построенного, реконструированного объекта", "строительства"))
+    pdf = PrintDocument(f"Заключение о соответствии {title}")
     pdf.field("Номер заключения", obj.conclusion_number)
     pdf.field("Дата выдачи", format_date(obj.conclusion_date))
+    pdf.field("Место выдачи", "г. Липецк")
+    pdf.field("Экземпляр №", "_______")
     add_object_fields(pdf, obj)
-    pdf.field("Начало строительства", format_date(obj.start_date))
-    pdf.field("Окончание строительства", format_date(obj.actual_date))
+    pdf.field(f"Начало {work_name}", format_date(obj.start_date))
+    pdf.field(f"Окончание {work_name}", legacy_date(obj, "ДатаСдачи") or format_date(obj.actual_date))
     pdf.field("Особые отметки", obj.special_marks)
+    statements = []
     if obj.project_code:
         detail = f"Соответствует требованиям проектной документации № {obj.project_code}"
         if obj.project_author:
             detail += f", разработанной {obj.project_author}"
-        pdf.section("Заключение по проектной документации", detail + ".")
-    final = obj.inspections.filter(kind=InspectionKind.FINAL, date_start__date__lte=obj.conclusion_date).first()
+        statements.append(detail)
+    if work_docs := legacy(obj, "НомРабДокум"):
+        detail = f"Соответствует требованиям рабочей документации № {work_docs}"
+        if author := legacy(obj, "РазрабПроектДокум"):
+            detail += f", разработанной {author}"
+        statements.append(detail)
+    if statements:
+        pdf.section("Заключение по документации", lines(*statements))
+
+    final = conclusion_inspection(obj)
     if final:
-        pdf.field("Акт итоговой проверки", lines(f"№ {final.number}" if final.number else "",
-                                                format_date(final.act_date or final.date_start)))
-        approval = legacy(obj, "УтвержденоПриказом")
-        if approval:
-            pdf.field("Утверждено приказом", approval)
-        for inspector in final.inspectors.all():
+        final_date = final.act_date if final.legacy_source == LegacySource.MAIN else final.act_date or final.date_start
+        pdf.field("Акт итоговой проверки", " ".join(filter(None, (f"№ {final.number}" if final.number else "",
+                                                                f"от {format_date(final_date)}" if final_date else ""))))
+    approver = legacy(obj, "ЗаключенУтверждено")
+    if approver:
+        # A merged inspector can have multiple original names and positions in Access.
+        source = (LegacyRecord.objects.filter(table="Исполнители", source_data__ИсполнитКоротк__iexact=approver)
+                  .order_by("pk").values_list("source_data", flat=True).first())
+        if source is not None:
+            approval = lines(source.get("ДолжностьПП"), source.get("ИсполнитСИнициал"))
+        else:
+            signatory = Inspector.objects.filter(short_name__iexact=approver).order_by("pk").first()
+            approval = lines(signatory.position_prepositional, signatory.name_with_initials or signatory.full_name) if signatory else approver
+        pdf.field("Утверждено приказом", lines(approval, "от ___ __________ 20___ года № ____"))
+
+    if final and final.legacy_source == LegacySource.MAIN:
+        if obj.inspector_id:
+            pdf.field("Исполнитель", lines(obj.inspector.position, obj.inspector.full_name))
+        names = [name for key in ("Провер2", "Провер3", "Провер4") if (name := legacy(final, key))]
+        positions = dict(Inspector.objects.filter(full_name__in=names).values_list("full_name", "position"))
+        for name in names:
+            pdf.field("Проверяющий", lines(positions.get(name), name))
+    elif final:
+        for link in final.inspector_links.select_related("inspector").order_by("seq", "pk"):
+            inspector = link.inspector
             pdf.field("Проверяющий", lines(inspector.position_in_act or inspector.position, inspector.full_name))
+    pdf.story.append(KeepTogether([
+        pdf.paragraph("Экземпляр заключения получил", "section"),
+        pdf.paragraph("«____» __________ _____ г.    __________________________________\n"
+                      "реквизиты документа о представительстве", "small"),
+    ]))
     return pdf.build()
