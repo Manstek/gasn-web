@@ -20,7 +20,7 @@ from inspections.journal_pdf import object_registration_rows
 from inspections.models import (AdminCase, Inspection, InspectionInspector, InspectionParticipant,
                                 MandatoryRequirement, PreventiveMeasure, Refusal, SRONotice, Suspension, Violation,
                                 ViolationType)
-from inspections.object_reports import construction_rows, district_rows, purpose_rows, supervised_rows
+from inspections.object_reports import construction_rows, district_rows, frozen_rows, purpose_rows, supervised_rows
 from inspections.test_case_pdf import story_text
 from .activity_views import AS_OF_REPORTS, DISTRICT_REPORTS, REPORTS
 
@@ -357,6 +357,33 @@ class MeetingAcceptanceTests(TestCase):
             )
         rows = supervised_rows(ConstructionObject.objects.all(), START, date(2026, 12, 11))
         self.assertCountEqual([row[1] for row in rows], [self.obj.case_number, "А-1", "А-2"])
+
+    def test_frozen_report_uses_main_journal_and_latest_event(self):
+        archived = ConstructionObject.objects.create(
+            name="В архиве", district=self.district, case_number="А-1", legacy_source="main", is_archived=True,
+        )
+        resumed = ConstructionObject.objects.create(
+            name="Работы возобновлены", district=self.district, case_number="А-2", legacy_source="main",
+        )
+        housing = ConstructionObject.objects.create(
+            name="Карточка ЖС", district=self.district, case_number="А-3", legacy_source="js",
+        )
+        for obj, source, seq, suspended, restarted in (
+            (archived, "main", "9", date(2026, 2, 1), date(2026, 2, 3)),
+            (archived, "main", "10", START, None),
+            (archived, "js", "901", date(2026, 3, 1), date(2026, 3, 10)),
+            (resumed, "main", "19", START, None),
+            (resumed, "main", "20", date(2026, 2, 1), date(2026, 2, 5)),
+            (housing, "main", "111", START, None),
+            (self.obj, "", "", START, date(2027, 1, 5)),
+        ):
+            Suspension.objects.create(
+                object=obj, legacy_source=source, legacy_extra={"НомПП": seq} if seq else {},
+                suspended_date=suspended, resumed_date=restarted,
+            )
+        rows = list(frozen_rows(ConstructionObject.objects.all(), START, END))
+        self.assertCountEqual([(row[1], row[-2]) for row in rows],
+                              [(archived.case_number, "01.02.2026"), (self.obj.case_number, "01.01.2026")])
 
     def test_each_report_endpoint_builds_pdf_and_enforces_access(self):
         self.check.kind = "final"

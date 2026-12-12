@@ -1,8 +1,9 @@
 from collections import Counter, defaultdict
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import Case, F, IntegerField, OuterRef, Q, Subquery, When
 from django.db.models.fields.json import KeyTextTransform
+from django.db.models.functions import Cast
 
-from core.models import WorkType
+from core.models import LegacySource, WorkType
 from core.object_selection import access_register_objects, supervised_objects
 from .act_pdf import format_date, lines
 from .journal_pdf import number_and_date
@@ -43,9 +44,23 @@ def first_permit(obj):
 
 
 def frozen_rows(queryset, start, end, **_):
-    records = with_progress(objects_at(queryset, end), end).filter(suspended_on__isnull=False).prefetch_related("permits")
+    events = Suspension.objects.filter(object_id=OuterRef("pk"), legacy_source__in=("", LegacySource.MAIN))
+    dated = events.filter(suspended_date__lte=end)
+    undated_legacy = Q(legacy_source=LegacySource.MAIN, suspended_date__isnull=True)
+    still_frozen = Q(suspended_date__isnull=False) & (Q(resumed_date__isnull=True) | Q(resumed_date__gt=end))
+    # Access берёт состояние из строки с максимальным НомПП. Новые записи идут первыми.
+    latest = (events.filter(Q(suspended_date__lte=end) | undated_legacy)
+              .annotate(source_number=Cast(KeyTextTransform("НомПП", "legacy_extra"), IntegerField()),
+                        frozen=Case(When(still_frozen, then=True), default=False))
+              .order_by("legacy_source", F("source_number").desc(nulls_last=True),
+                        F("suspended_date").desc(nulls_last=True), "-pk"))
+    # Дата в печатной форме берётся отдельно как максимум по журналу.
+    records = (access_register_objects(queryset, end.year).filter(is_not_supervised=False)
+               .filter(Subquery(latest.values("frozen")[:1]))
+               .annotate(suspended_on=Subquery(dated.order_by("-suspended_date").values("suspended_date")[:1]))
+               .select_related("developer").prefetch_related("permits"))
     for obj in records.order_by("district__name", "name", "pk").iterator(chunk_size=250):
-        yield (object_class(obj), obj.name, obj.address, developer_name(obj), measure(obj),
+        yield (object_class(obj), obj.case_number, obj.name, obj.address, developer_name(obj), measure(obj),
                format_date(obj.start_date), format_date(obj.planned_date), format_date(obj.suspended_on), first_permit(obj))
 
 
